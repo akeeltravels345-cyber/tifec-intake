@@ -47,7 +47,7 @@ export function benefitUsed(sessions: BillingSession[], year: number): number {
  *  has come in so far; "waived" = written off, nothing collected. */
 export function collectedAtVisit(s: BillingSession): number {
   if (!s.insurerId) {
-    if (s.selfPayStatus === "waived") return 0;
+    if (s.selfPayStatus === "waived" || s.selfPayStatus === "probono") return 0;
     if (s.selfPayStatus === "owing") return round2(Math.min(s.totalCost || 0, s.copayCollected || 0));
     return round2(s.totalCost || 0);
   }
@@ -62,6 +62,11 @@ export function selfPayOutstanding(s: BillingSession): number {
 /** The fee written off on a waived self-pay visit (0 otherwise). */
 export function selfPayWaived(s: BillingSession): number {
   return !s.insurerId && s.selfPayStatus === "waived" ? round2(s.totalCost || 0) : 0;
+}
+/** The fee given away as PRO BONO care (0 otherwise). Free care recorded at its
+ *  standard value for reporting — never revenue, never collected, never paid out. */
+export function proBono(s: BillingSession): number {
+  return !s.insurerId && s.selfPayStatus === "probono" ? round2(s.totalCost || 0) : 0;
 }
 /** Co-pay DUE but not collected AND still owed (the biller should invoice it).
  *  A waived co-pay is excluded — that's forgiven, not owed. Insured visits only. */
@@ -119,6 +124,25 @@ export function collectedInMonth(sessions: BillingSession[], year: number, month
   return round2(total);
 }
 
+/** Cash collected in a given month whose collection date falls on/after `startISO`
+ *  (YYYY-MM-DD) — same buckets as collectedInMonth. Lets a fee apply "as of" a date
+ *  without charging earlier collections. */
+export function collectedInMonthSince(sessions: BillingSession[], year: number, month: number, startISO: string): number {
+  const onOrAfter = (d: string | null | undefined) => !!d && d.slice(0, 10) >= startISO;
+  let total = 0;
+  for (const s of sessions) {
+    if (s.insurerId) {
+      const copayDate = s.copayPaidDate || s.dateOfService;
+      if ((s.copayCollected || 0) > 0 && inMonth(copayDate, year, month) && onOrAfter(copayDate)) total += round2(s.copayCollected || 0);
+      if (insuranceSettled(s) && inMonth(s.paidDate, year, month) && onOrAfter(s.paidDate)) total += insuranceCash(s);
+    } else {
+      const spDate = s.paidDate || s.dateOfService;
+      if (inMonth(spDate, year, month) && onOrAfter(spDate)) total += collectedAtVisit(s);
+    }
+  }
+  return round2(total);
+}
+
 // One insurance payment that landed this month, tagged by whether it paid for a
 // visit in this month or an earlier one. Names are resolved in the UI layer.
 export interface InsuranceCollectedItem {
@@ -143,6 +167,7 @@ export interface ClinicianMonth {
   outstandingThisMonth: number;  // insurance portion of this month's visits not yet billed
   uncollectedCopay: number;      // co-pay due at this month's visits, not collected, still OWED (invoice)
   waivedCopay: number;           // co-pay due at this month's visits, deliberately WAIVED (written off)
+  proBono: number;               // fee value of this month's PRO BONO visits (free care given)
   // cashflow ("money actually in this month" — drives payout)
   insuranceBilledThisMonth: number; // insurance cash collected this month (any visit month)
   insuranceThisMonthVisits: number; // of that, the part for THIS month's visits
@@ -195,7 +220,7 @@ export function computeClinicianMonth(
   // Realizable production: the value of this month's visits LESS anything written
   // off (contractual) or written down (uncollectable). A written-off/down amount
   // is never revenue for the clinician, so it never counts as earned.
-  const revenueGenerated = sumBy(visits, (s) => (s.totalCost || 0) - contractualWriteoff(s) - writeDown(s));
+  const revenueGenerated = sumBy(visits, (s) => (s.totalCost || 0) - contractualWriteoff(s) - writeDown(s) - proBono(s));
   // A co-pay counts when it actually CAME IN — its copayPaidDate (which defaults
   // to the visit date for copays taken at the visit, so the common case is
   // unchanged). A copay collected late books to the month it arrived, like
@@ -277,6 +302,7 @@ export function computeClinicianMonth(
     outstandingThisMonth: sumBy(visitsUnbilled, insurancePortion),
     uncollectedCopay: sumBy(visits, uncollectedCopay),
     waivedCopay: sumBy(visits, waivedCopay),
+    proBono: sumBy(visits, proBono),
     insuranceBilledThisMonth,
     insuranceThisMonthVisits,
     insurancePriorVisits,
@@ -315,6 +341,7 @@ export interface BusinessMonth {
   copays: number;             // co-pays collected this month
   uncollectedCopay: number;   // co-pay due this month, not collected, still owed (invoice)
   waivedCopay: number;        // co-pay due this month, deliberately waived (written off)
+  proBono: number;            // fee value of this month's pro bono visits (free care given)
   contractualWriteoff: number; // insurance billed written off (contractual) this month
   writeDown: number;          // insurance billed written down this month
   outstanding: number;        // total not yet paid by insurance (running)
@@ -341,6 +368,7 @@ export function computeBusinessMonth(perClinician: ClinicianMonth[], year: numbe
     copays: s((c) => c.copayThisMonth),
     uncollectedCopay: s((c) => c.uncollectedCopay),
     waivedCopay: s((c) => c.waivedCopay),
+    proBono: s((c) => c.proBono),
     contractualWriteoff: s((c) => c.contractualWriteoff),
     writeDown: s((c) => c.writeDown),
     outstanding: s((c) => c.outstanding),
@@ -362,20 +390,29 @@ export interface BottomLine {
   billerFromCompany: number;
   billerCommissionPct: number;
   runningExpenses: number;
+  servicesInvoice: number; // the admin's fixed monthly services invoice (Akeel)
   net: number;
   outstanding: number;
   projectedNet: number; // net + what the practice keeps once outstanding lands (~37%)
-  // Builder's platform fee — % of total cash collected. Kept OUT of `net` (the
-  // practice's operating net) and surfaced only to the admin/builder.
+  // Platform fee — % of cash collected (on/after its start date). Once applied it's
+  // a real deduction inside `net`; before that it's reference-only (netAfterProcessing).
   processingFee: number;
   processingFeePct: number;
+  processingFeeBase: number;      // the collected amount the fee was charged on
+  processingFeeApplied: boolean;  // true once it's a real deduction from net
   netAfterProcessing: number;
 }
 
-export function computeBottomLine(biz: BusinessMonth, runningExpensesTotal: number, processingFeePct = 0): BottomLine {
+export function computeBottomLine(biz: BusinessMonth, runningExpensesTotal: number, processingFeePct = 0, servicesInvoiceTotal = 0, processingFeeBase?: number, processingFeeApplied = false): BottomLine {
   const billerCommission = biz.billerCommission; // per-clinician, already summed
-  const net = round2(biz.collected - biz.totalPayout - billerCommission - runningExpensesTotal);
-  const processingFee = round2((biz.collected * processingFeePct) / 100);
+  // The platform fee is charged on its feeable base (collections on/after the fee's
+  // start date); `biz.collected` is the fallback when no base is supplied.
+  const feeBase = processingFeeBase ?? biz.collected;
+  const processingFee = round2((feeBase * processingFeePct) / 100);
+  // The admin's fixed monthly services fee (Akeel) is a real operating cost, so
+  // it comes out of net alongside payouts, biller commission and running expenses —
+  // and so is the platform fee, once it's applied (a real deduction).
+  const net = round2(biz.collected - biz.totalPayout - billerCommission - runningExpensesTotal - servicesInvoiceTotal - (processingFeeApplied ? processingFee : 0));
   // Blended biller rate (varies by clinician) for the projected-net estimate. Once an
   // outstanding claim is paid: 60% to the clinician, ~blended% to the biller, rest kept.
   const effBillerPct = biz.billed > 0 ? (billerCommission / biz.billed) * 100 : 8.5;
@@ -388,12 +425,15 @@ export function computeBottomLine(biz: BusinessMonth, runningExpensesTotal: numb
     billerFromCompany: biz.billerFromCompany,
     billerCommissionPct: Math.round(effBillerPct * 10) / 10,
     runningExpenses: runningExpensesTotal,
+    servicesInvoice: servicesInvoiceTotal,
     net,
     outstanding: biz.outstanding,
     projectedNet: round2(net + biz.outstanding * keepRate),
     processingFee,
     processingFeePct,
-    netAfterProcessing: round2(net - processingFee),
+    processingFeeBase: feeBase,
+    processingFeeApplied,
+    netAfterProcessing: processingFeeApplied ? net : round2(net - processingFee),
   };
 }
 
@@ -416,10 +456,79 @@ export function agingBucketIndex(days: number): number {
   return AGING_BUCKETS.findIndex((b) => days >= b.min && days <= b.max);
 }
 
-/** Auto-suggest the co-pay for a session from the insurer's rule. Editable by the clinician. */
-export function suggestCopay(insurer: { copayType: "none" | "fixed" | "percentage"; copayRate: number } | null | undefined, totalCost: number): number {
-  if (!insurer) return 0;
-  if (insurer.copayType === "fixed") return round2(insurer.copayRate);
-  if (insurer.copayType === "percentage") return round2((totalCost * insurer.copayRate) / 100);
-  return 0;
+// ---- Co-pay / benefit split (the single source of truth) -------------------------
+// One function computes a charge's co-pay vs. insurance portion. When the payer has
+// a BENEFIT CAP rule (Insurer.benefitRunOut) AND we know the client's remaining
+// annual benefit, it draws the insurance share down from that pool and switches
+// coverage once the pool is used up (incl. a charge that straddles the $0 boundary).
+// With no cap rule (or no known balance) it is EXACTLY the old flat suggestCopay, so
+// every existing caller is unchanged. The result's copayDue flows through the normal
+// money model (insurancePortion = charge − copayDue), so nothing downstream changes.
+
+type InsurerRule = { copayType: "none" | "fixed" | "percentage"; copayRate: number; benefitRunOut?: "fullyCovered" | "clientPays" | "pause" };
+export type CopayCoverage = "flat" | "benefitSplit" | "benefitFull" | "benefitClientPays" | "benefitPaused";
+export interface CopayResult {
+  copayDue: number;          // what the client owes for this charge
+  insurancePortion: number;  // what's billed to the insurer (charge − copayDue)
+  remainingAfter: number;    // the client's benefit left after this charge (≥ 0; Infinity when untracked)
+  coverage: CopayCoverage;   // how it was decided
+  benefitActive: boolean;    // was the annual benefit pool funding this charge
+}
+
+export function computeCopay(insurer: InsurerRule | null | undefined, charge: number, remainingBenefit = Infinity): CopayResult {
+  const c = round2(Math.max(0, charge || 0));
+  if (!insurer || c <= 0) return { copayDue: 0, insurancePortion: c, remainingAfter: remainingBenefit, coverage: "flat", benefitActive: false };
+
+  // The normal (uncapped) split for a full charge.
+  const flatCopay = insurer.copayType === "fixed" ? round2(Math.min(insurer.copayRate, c))
+    : insurer.copayType === "percentage" ? round2((c * insurer.copayRate) / 100)
+    : 0; // "none" → insurance covers 100%
+  const flatIns = round2(c - flatCopay);
+
+  // No benefit cap configured, or no known balance → today's flat behaviour exactly.
+  if (!insurer.benefitRunOut || !isFinite(remainingBenefit)) {
+    return { copayDue: flatCopay, insurancePortion: flatIns, remainingAfter: remainingBenefit, coverage: "flat", benefitActive: false };
+  }
+
+  const R = round2(Math.max(0, remainingBenefit));
+  const outFull = insurer.benefitRunOut === "fullyCovered";
+  const outClient = insurer.benefitRunOut === "clientPays";
+
+  // Pool already empty → apply the run-out rule to the whole charge.
+  if (R <= 0) {
+    if (outFull) return { copayDue: 0, insurancePortion: c, remainingAfter: 0, coverage: "benefitFull", benefitActive: false };
+    return { copayDue: c, insurancePortion: 0, remainingAfter: 0, coverage: outClient ? "benefitClientPays" : "benefitPaused", benefitActive: false };
+  }
+  // Pool fully covers this charge's insurance share.
+  if (flatIns <= R + 0.0001) {
+    return { copayDue: flatCopay, insurancePortion: flatIns, remainingAfter: round2(R - flatIns), coverage: "benefitSplit", benefitActive: true };
+  }
+  // STRADDLE: the pool funds part of this charge at the normal split; the overflow
+  // follows the run-out rule. Split the charge in proportion to the insurance share.
+  const frac = flatIns > 0 ? R / flatIns : 0;
+  const part1 = round2(c * frac), part2 = round2(c - part1);
+  const copay1 = round2(Math.max(0, part1 - R)); // part1's client share (ins1 = R)
+  const copay2 = outFull ? 0 : part2;            // overflow: 100% covered, or client pays
+  const ins2 = outFull ? part2 : 0;
+  return {
+    copayDue: round2(copay1 + copay2),
+    insurancePortion: round2(R + ins2),
+    remainingAfter: 0,
+    coverage: outFull ? "benefitFull" : outClient ? "benefitClientPays" : "benefitPaused",
+    benefitActive: true,
+  };
+}
+
+/** Auto-suggest the co-pay for a session from the insurer's rule. Editable by the
+ *  clinician. Thin wrapper over computeCopay — pass a remaining benefit to make it
+ *  benefit-aware; omit it for the plain flat-copay behaviour. */
+export function suggestCopay(insurer: InsurerRule | null | undefined, totalCost: number, remainingBenefit = Infinity): number {
+  return computeCopay(insurer, totalCost, remainingBenefit).copayDue;
+}
+
+/** A client's remaining annual insurance benefit: the pool amount less what this
+ *  year's insured visits have already drawn down (capped at 0). Reuses benefitUsed,
+ *  so there is no separately-stored balance to drift. */
+export function benefitRemaining(amount: number, sessions: BillingSession[], year: number): number {
+  return round2(Math.max(0, amount - benefitUsed(sessions, year)));
 }

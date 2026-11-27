@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
 import { randomBytes } from "crypto";
 import { CLINICIANS, getClinician, isBookableClinician } from "@/lib/clinicians";
-import { listAppointmentTypes, availableSlots, createAppointment, utcFromCayMinutes, findGroupSession, joinGroupSession, type Appointment, type QuestionAnswer } from "@/lib/scheduling";
+import { listAppointmentTypes, availableSlots, createAppointment, utcFromCayMinutes, findGroupSession, joinGroupSession, hasEarlierAppointment, type Appointment, type QuestionAnswer } from "@/lib/scheduling";
 import { assessClientIntake, intakeLinkPath, formShortLabel } from "@/lib/intakeRouting";
 import { caymanWhen } from "@/lib/caymanTime";
 import { attachVideoAndCalendar, sendIntakeInvite, sendBookingConfirmation } from "@/lib/bookingCore";
 import { portalToken } from "@/lib/portalAuth";
-import { addClients } from "@/lib/clients";
-import { sendPushToClinician } from "@/lib/push";
+import { addClients, clientInSystem } from "@/lib/clients";
+import { notifyClinician } from "@/lib/notifications";
 
 export const dynamic = "force-dynamic";
 
@@ -65,6 +65,25 @@ export async function POST(req: Request) {
   if (!type) return NextResponse.json({ error: "That service is unavailable." }, { status: 404 });
   if (!canBook(clinicianId)) return NextResponse.json({ error: "That clinician is unavailable." }, { status: 404 });
 
+  // Don't auto-send intake to a returning client. We trust two signals, in order:
+  //   1. The booking form's own question ("Have you completed an intake with us
+  //      before?"): "Yes, I have" => body.returning. We honour that on its own —
+  //      requiring an exact name+email hub match on top of it was shutting out
+  //      returning clients who book with a different email than we have on file.
+  //   2. Otherwise, a hub match on name + email (covers the case where they
+  //      didn't answer the question).
+  // A client who says they're NEW ("No, I'm new" => firstVisit) always gets
+  // intake, so a genuine namesake is never shut out. Snapshot this BEFORE
+  // ensureBookingClient runs below, or it would see the record it just created.
+  // (If a returning client genuinely needs a new form for a new service, staff
+  // can still send it by hand from the appointment.)
+  const firstVisit = body.firstVisit === true;
+  const saidReturning = body.returning === true;
+  // Established = said so, OR already in the client hub (name + email), OR has
+  // booked with us before (matched by email or name, so a different email than
+  // we have on file still counts). A self-reported NEW client always gets intake.
+  const suppressIntake = !firstVisit && (saidReturning || await clientInSystem(name, email) || await hasEarlierAppointment({ email, name }));
+
   // Group session (e.g. PEERS): the client reserves a SEAT in a staff-scheduled
   // session (single booking only; month bookings are for 1:1 services).
   // session rather than booking the whole slot. They join the roster; a full or
@@ -86,23 +105,24 @@ export async function POST(req: Request) {
     const clinicianName = getClinician(clinicianId)?.name || "your clinician";
 
     const assessment = await assessClientIntake(name, type.name, email);
-    const firstVisit = body.firstVisit === true;
     const missingForms = firstVisit && assessment.requiredForms.length > 0 ? assessment.requiredForms : assessment.missingForms;
-    const needsIntake = assessment.requiredForms.length > 0 && missingForms.length > 0;
+    const needsIntake = assessment.requiredForms.length > 0 && missingForms.length > 0 && !suppressIntake;
     const coupleId = missingForms.includes("couples") ? randomBytes(6).toString("hex") : null;
     if (needsIntake) {
       const forms = missingForms.map((form) => ({ form, url: `${origin}${intakeLinkPath(clinicianId, form, coupleId || undefined)}` }));
-      await sendIntakeInvite({ to: email, clientName: name, clinicianName, serviceName: type.name, whenText: caymanWhen(session.startAt), forms });
+      await sendIntakeInvite({ to: email, clientName: name, clinicianName, clinicianEmail: getClinician(clinicianId)?.email, serviceName: type.name, whenText: caymanWhen(session.startAt), forms });
     }
     await sendBookingConfirmation({
       id: session.id, startAt: session.startAt, endAt: session.endAt,
-      to: email, clientName: name, serviceName: type.name, clinicianName,
+      to: email, clientName: name, serviceName: type.name, clinicianName, clinicianEmail: getClinician(clinicianId)?.email,
       whenText: caymanWhen(session.startAt), mode: session.mode, locationOrLink: session.locationOrLink,
       manageUrl: "", // a group attendee must not get the session's cancel link
       portalUrl: `${origin}/portal/${portalToken(email)}`,
       intakeForms: needsIntake ? missingForms.map((f) => formShortLabel(f)) : [],
       extraNotes: ["To change or cancel your seat, just reply to this email and we'll help."],
     });
+    // Notify the clinician: inbox entry + push to their devices.
+    await notifyClinician(clinicianId, { type: "booking", title: "New booking", body: `${name} · ${type.name}\n${caymanWhen(session.startAt)}`, apptId: session.id }).catch(() => {});
     return NextResponse.json({
       ok: true,
       appointment: { id: session.id, startAt: session.startAt, endAt: session.endAt },
@@ -124,20 +144,31 @@ export async function POST(req: Request) {
     .map((q) => ({ questionId: q.id, label: q.label, value: clean(ansMap[q.id], 1000) }))
     .filter((a) => a.value);
 
+  // Marketing attribution. A new client's self-reported "How did you hear about
+  // us?" (we don't ask returning clients), plus the auto-captured booking
+  // channel (utm_source / referring site / a link's ?src tag). Stored as
+  // reserved _mkt_* answers so it needs no schema change; hidden from the
+  // clinician's booking-answers view and rolled up in Scheduling insights.
+  const heardFrom = clean((body as Record<string, unknown>).heardFrom, 60);
+  const referralChannel = clean((body as Record<string, unknown>).referralChannel, 60);
+  if (heardFrom && body.firstVisit === true) answers.push({ questionId: "_mkt_source", label: "How did you hear about us?", value: heardFrom });
+  if (referralChannel) answers.push({ questionId: "_mkt_ref", label: "Booking channel", value: referralChannel });
+
   const path = body.insurancePath === "insurance" ? "insurance" : "self_pay";
   // For an "either" service the client picks; otherwise the service dictates.
   const mode = type.mode === "either" ? (body.mode === "virtual" ? "virtual" : "in_person") : type.mode;
 
   // New-client intake: which forms this service needs and whether the client
   // already has them on file (matched by name). Couples/Marriage/Pre-Marital
-  // get the couples intake; other services get General + DSM-5; the free
+  // get the Couples Intake + DSM-5; other services get General + DSM-5; the free
   // consultation needs none. If the client tells us they're new, treat every
   // required form as outstanding even if a same-name match exists.
   const assessment = await assessClientIntake(name, type.name, email);
-  const firstVisit = body.firstVisit === true;
   const missingForms = firstVisit && assessment.requiredForms.length > 0 ? assessment.requiredForms : assessment.missingForms;
-  const needsIntake = assessment.requiredForms.length > 0 && missingForms.length > 0;
-  const intakeStatus = assessment.requiredForms.length === 0 ? "not_required" : (needsIntake ? "pending" : "received");
+  const needsIntake = assessment.requiredForms.length > 0 && missingForms.length > 0 && !suppressIntake;
+  // An established client we're skipping intake for is "not_required" (nothing to
+  // collect or remind about), not "received" (which would imply they filed it).
+  const intakeStatus = assessment.requiredForms.length === 0 || suppressIntake ? "not_required" : (needsIntake ? "pending" : "received");
   // One couple id, stored on the appointment, so the invite and any later
   // reminder share the same link and both partners' submissions group together.
   const coupleId = missingForms.includes("couples") ? randomBytes(6).toString("hex") : null;
@@ -185,14 +216,14 @@ export async function POST(req: Request) {
   // Auto-email the outstanding intake link(s) once (per client, not per session).
   if (needsIntake) {
     const forms = missingForms.map((form) => ({ form, url: `${origin}${intakeLinkPath(clinicianId, form, coupleId || undefined)}` }));
-    await sendIntakeInvite({ to: email, clientName: name, clinicianName, serviceName: type.name, whenText: caymanWhen(appt.startAt), forms });
+    await sendIntakeInvite({ to: email, clientName: name, clinicianName, clinicianEmail: getClinician(clinicianId)?.email, serviceName: type.name, whenText: caymanWhen(appt.startAt), forms });
   }
 
   // One "you're booked" confirmation. For a month booking it lists every booked
   // session, notes any that couldn't be reserved, and the .ics carries them all.
   await sendBookingConfirmation({
     id: appt.id, startAt: appt.startAt, endAt: appt.endAt,
-    to: email, clientName: name, serviceName: type.name, clinicianName,
+    to: email, clientName: name, serviceName: type.name, clinicianName, clinicianEmail: getClinician(clinicianId)?.email,
     whenText: caymanWhen(appt.startAt), mode, locationOrLink: appt.locationOrLink,
     manageUrl: `${origin}/book/manage?preview=${PREVIEW}&id=${appt.id}`,
     portalUrl: `${origin}/portal/${portalToken(email)}`,
@@ -202,16 +233,13 @@ export async function POST(req: Request) {
     events: isMulti ? booked.map((b) => ({ id: b.id, startAt: b.startAt, endAt: b.endAt })) : undefined,
   });
 
-  // Alert the clinician on their devices (best-effort; never blocks the booking).
-  try {
-    const extra = booked.length > 1 ? ` (+${booked.length - 1} more)` : "";
-    await sendPushToClinician(clinicianId, {
-      title: "New booking",
-      body: `${name} · ${type.name}${extra}\n${caymanWhen(appt.startAt)}`,
-      url: "/schedule",
-      tag: `booking-${appt.id}`,
-    });
-  } catch { /* non-fatal */ }
+  // Alert the clinician: inbox entry + push to their devices (best-effort).
+  const extra = booked.length > 1 ? ` (+${booked.length - 1} more)` : "";
+  await notifyClinician(clinicianId, {
+    type: "booking", title: "New booking",
+    body: `${name} · ${type.name}${extra}\n${caymanWhen(appt.startAt)}`,
+    apptId: appt.id,
+  }).catch(() => { /* non-fatal */ });
 
   return NextResponse.json({
     ok: true,

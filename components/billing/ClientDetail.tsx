@@ -22,7 +22,7 @@ export interface Activity {
   id: string; date: string; clinician: string; codes: string[]; codeLabel: string;
   insurer: string; insurerId: string | null; total: number; copay: number; copayDue: number;
   stage: "self" | "logged" | "billed" | "paid" | "writeoff" | "writedown"; paidDate: string | null; billedDate: string | null;
-  selfPayStatus?: "owing" | "waived" | null; selfPayOwed?: number; insuranceCollected?: number | null;
+  selfPayStatus?: "owing" | "waived" | "probono" | null; selfPayOwed?: number; insuranceCollected?: number | null;
   /** The biller's short note on an unbilled claim, so the clinician sees the status. */
   billNote?: string;
 }
@@ -75,7 +75,7 @@ export default function ClientDetail({
   const [ecAdjMode, setEcAdjMode] = useState<"collected" | "adjusted">("adjusted");
   const [ecBilled, setEcBilled] = useState("");
   const [ecPaid, setEcPaid] = useState("");
-  const [ecSelfPay, setEcSelfPay] = useState<"paid" | "owing" | "waived">("paid");
+  const [ecSelfPay, setEcSelfPay] = useState<"paid" | "owing" | "waived" | "probono">("paid");
   // Insured visit: the co-pay was waived (written off, not chased) rather than
   // just not collected. Mirrors the "Waive" option on the log-a-session form.
   const [ecCopayWaived, setEcCopayWaived] = useState(false);
@@ -122,9 +122,9 @@ export default function ClientDetail({
     setEcBilled(a.billedDate ?? "");
     // If the charge is already in a collected state but no collected date was ever
     // recorded, show today (what it would save as) rather than a blank field.
-    const paidOnOpen = a.insurerId ? a.stage === "paid" : (a.selfPayStatus !== "owing" && a.selfPayStatus !== "waived");
+    const paidOnOpen = a.insurerId ? a.stage === "paid" : (a.selfPayStatus !== "owing" && a.selfPayStatus !== "waived" && a.selfPayStatus !== "probono");
     setEcPaid(a.paidDate ?? (paidOnOpen ? today : ""));
-    setEcSelfPay(a.selfPayStatus === "owing" ? "owing" : a.selfPayStatus === "waived" ? "waived" : "paid");
+    setEcSelfPay(a.selfPayStatus === "owing" ? "owing" : a.selfPayStatus === "waived" ? "waived" : a.selfPayStatus === "probono" ? "probono" : "paid");
     setEcCopayWaived(!!a.insurerId && a.selfPayStatus === "waived");
     // Seed the adjustment amount from the stored collected amount (as the "adjusted" figure).
     const billedIns = round2(Math.max(0, (a.total || 0) - (a.copayDue || 0)));
@@ -285,11 +285,19 @@ export default function ClientDetail({
   };
 
   // Flat form state mirrors the nested profile; assembled back on save.
+  // Name is editable (sent only on the main Save) so it can be corrected to match
+  // the insurer's records — a mismatch gets claims denied.
+  const [fFirst, setFFirst] = useState(first);
+  const [fLast, setFLast] = useState(last);
   const [ins, setIns] = useState(insurerId ?? "");
   const [dob, setDob] = useState(profile.dob ?? "");
   const [sex, setSex] = useState(profile.sex ?? "");
   const [phone, setPhone] = useState(profile.phone ?? "");
   const [email, setEmail] = useState(profile.email ?? "");
+  const [gName, setGName] = useState(profile.guardian?.name ?? "");
+  const [gRel, setGRel] = useState(profile.guardian?.relationship ?? "");
+  const [gEmail, setGEmail] = useState(profile.guardian?.email ?? "");
+  const [gPhone, setGPhone] = useState(profile.guardian?.phone ?? "");
   const [line1, setLine1] = useState(profile.address?.line1 ?? "");
   const [line2, setLine2] = useState(profile.address?.line2 ?? "");
   const [city, setCity] = useState(profile.address?.city ?? "");
@@ -297,6 +305,8 @@ export default function ClientDetail({
   const [postal, setPostal] = useState(profile.address?.postal ?? "");
   const [country, setCountry] = useState(profile.address?.country ?? "");
   const [memberId, setMemberId] = useState(profile.insurance?.memberId ?? "");
+  const [groupNo, setGroupNo] = useState(profile.insurance?.groupNo ?? "");
+  const [planName, setPlanName] = useState(profile.insurance?.planName ?? "");
   const [relationship, setRelationship] = useState(profile.insurance?.relationship ?? "self");
   const [insuredFirst, setInsuredFirst] = useState(profile.insurance?.insuredFirst ?? "");
   const [insuredLast, setInsuredLast] = useState(profile.insurance?.insuredLast ?? "");
@@ -343,13 +353,14 @@ export default function ClientDetail({
       sex: (sex || undefined) as ClientProfile["sex"],
       phone: phone || undefined,
       email: email.trim() || undefined,
+      guardian: (gName || gEmail || gPhone || gRel)
+        ? { name: gName.trim() || undefined, relationship: gRel.trim() || undefined, email: gEmail.trim() || undefined, phone: gPhone.trim() || undefined }
+        : undefined,
       address: (line1 || city || region || postal || country || line2)
         ? { line1: line1 || undefined, line2: line2 || undefined, city: city || undefined, region: region || undefined, postal: postal || undefined, country: country || undefined }
         : undefined,
-      insurance: (memberId || profile.insurance?.groupNo || profile.insurance?.planName || relationship !== "self" || insuredFirst || insuredLast || insuredDob)
-        // groupNo / planName aren't on this form (they come from imports); carry
-        // them through so a details edit never drops them from the CMS-1500.
-        ? { memberId: memberId || undefined, groupNo: profile.insurance?.groupNo || undefined, planName: profile.insurance?.planName || undefined, relationship: relationship as NonNullable<ClientProfile["insurance"]>["relationship"], insuredFirst: insuredFirst || undefined, insuredLast: insuredLast || undefined, insuredDob: insuredDob || undefined }
+      insurance: (memberId || groupNo || planName || relationship !== "self" || insuredFirst || insuredLast || insuredDob)
+        ? { memberId: memberId || undefined, groupNo: groupNo || undefined, planName: planName || undefined, relationship: relationship as NonNullable<ClientProfile["insurance"]>["relationship"], insuredFirst: insuredFirst || undefined, insuredLast: insuredLast || undefined, insuredDob: insuredDob || undefined }
         : undefined,
       // Referral is edited inline on the banner via its own endpoint; this form
       // never touches it (the server preserves the existing referral).
@@ -357,19 +368,22 @@ export default function ClientDetail({
       documents,
     };
   }
-  async function patchProfile(nextProfile: ClientProfile, done?: () => void) {
+  async function patchProfile(nextProfile: ClientProfile, done?: () => void, name?: { first: string; last: string }) {
     setBusy(true); setMsg("");
     try {
       const res = await fetch(`/api/billing/clients/${id}`, {
         method: "PATCH", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ insurerId: ins || null, profile: nextProfile }),
+        body: JSON.stringify({ insurerId: ins || null, profile: nextProfile, ...(name ? { first: name.first, last: name.last } : {}) }),
       });
       if (!res.ok) throw new Error((await res.json()).error || "Could not save.");
       done?.(); router.refresh();
     } catch (e) { setMsg(e instanceof Error ? e.message : "Could not save."); }
     finally { setBusy(false); }
   }
-  const save = () => patchProfile(buildProfile(), () => { setMsg("Saved."); setEdit(false); });
+  const save = () => {
+    if (!fFirst.trim()) { setMsg("A first name is required."); return; }
+    patchProfile(buildProfile(), () => { setMsg("Saved."); setEdit(false); }, { first: fFirst.trim(), last: fLast.trim() });
+  };
   async function saveReferral() {
     setBusy(true); setMsg("");
     try {
@@ -462,10 +476,11 @@ export default function ClientDetail({
   // The uploaded referral that set the dates (so the notice can name its source).
   const refFromDoc = profile.referral?.derivedFrom === "document" || profile.referral?.derivedFrom === "filename";
   const refDocName = profile.referral?.documentName;
-  // Only insurance clients need a referral. Show the referral panel when the
-  // client bills insurance, or already has a referral on file; a self-pay client
-  // with no referral isn't nudged to add one (that was over-flagging).
-  const showReferral = !!ins || referral.state !== "none" || refReview;
+  // Only CINICO requires a referral, so only CINICO clients are nudged to add
+  // one. Any client who already has a referral on file still shows its status
+  // (valid / expiring / expired / needs review), whatever their insurer.
+  const isCinico = /cinico/i.test(insurers.find((i) => i.id === ins)?.name ?? "");
+  const showReferral = isCinico || referral.state !== "none" || refReview;
 
   // Insured entries → CMS-1500 claim; self-pay entries (paid in full by the
   // client) → invoice. Both are selectable; the action bar offers whichever
@@ -503,10 +518,16 @@ export default function ClientDetail({
     }
   };
   const generateSelectedInvoice = () => { if (selSelfIds.length) router.push(`/billing/clients/${id}/invoice?sessions=${selSelfIds.join(",")}`); };
-  const field = (label: string, node: React.ReactNode) => (
-    <div className="cd-f"><span className="cd-fl">{label}</span>{node}</div>
+  // `attn` gives a field a subtle amber cue. Used for the claim essentials
+  // (date of birth, sex, member ID) when this is an INSURANCE client and the
+  // field is still blank — a nudge to fill it, never a block.
+  const field = (label: string, node: React.ReactNode, attn = false) => (
+    <div className={`cd-f${attn ? " cd-f-attn" : ""}`}><span className="cd-fl">{label}</span>{node}</div>
   );
   const val = (v: string) => (v ? <span className="cd-v">{v}</span> : <span className="cd-v muted">-</span>);
+  // An insurance client needs DOB, sex and member ID for a clean CMS-1500.
+  const needView = !!insurerId; // saved state (view mode)
+  const needEdit = !!ins;       // live insurer choice (edit mode)
 
   return (
     <div className="cd-wrap">
@@ -540,11 +561,21 @@ export default function ClientDetail({
 
       {msg && <div className="ls-saved" style={{ margin: "0 0 14px" }}>{msg}</div>}
 
-      {/* ---- Insurance funds used up (alerts on open) ---- */}
+      {/* ---- Benefit used up — presented per the payer's run-out rule ---- */}
       {benefit && benefit.remaining <= 0 && (
-        <div className="cd-fundsalert">
-          ⚠ <b>Insurance funds used up.</b> {money(Math.max(0, benefit.remaining))} of {money(benefit.amount)} left for {benefit.year}. Any new insured charge will exceed {first}&apos;s available funds.
-        </div>
+        benefit.runOut === "fullyCovered" ? (
+          <div className="cd-fundsalert" style={{ background: "#e5f3ec", color: "#1c6a6e", borderColor: "#bfe0dd" }}>
+            ✓ <b>100% COVERED.</b> {first}&apos;s {benefit.insurerName} benefit for {benefit.year} is used up ({money(benefit.amount)} total), so insurance now covers visits in full — no co-pay — for the rest of the year.
+          </div>
+        ) : benefit.runOut === "clientPays" ? (
+          <div className="cd-fundsalert">
+            <b>Benefit used up.</b> {first}&apos;s {benefit.insurerName} funds for {benefit.year} are exhausted — the client now pays 100% for the rest of the benefit year.
+          </div>
+        ) : (
+          <div className="cd-fundsalert">
+            ⚠ <b>Insurance funds used up.</b> {money(Math.max(0, benefit.remaining))} of {money(benefit.amount)} left for {benefit.year}.{benefit.runOut === "pause" ? ` ${benefit.insurerName} needs review before billing further.` : ` Any new insured charge will exceed ${first}'s available funds.`}
+          </div>
+        )
       )}
 
       {/* ---- Referral status (payment-critical; insurance clients only) ---- */}
@@ -611,25 +642,39 @@ export default function ClientDetail({
 
         {!edit ? (
           <div className="su-card cd-grid">
-            {field("Date of birth", val(profile.dob ?? ""))}
-            {field("Sex", val(profile.sex ?? ""))}
+            {field("Date of birth", val(profile.dob ?? ""), needView && !profile.dob)}
+            {field("Sex", val(profile.sex ?? ""), needView && !profile.sex)}
             {field("Phone", val(profile.phone ?? ""))}
             {field("Email", val(profile.email ?? ""))}
             {field("Address", val([profile.address?.line1, profile.address?.line2, profile.address?.city, profile.address?.region, profile.address?.postal, profile.address?.country].filter(Boolean).join(", ")))}
+            {(profile.guardian?.name || profile.guardian?.email || profile.guardian?.phone) &&
+              field("Parent / guardian", val([profile.guardian?.name, profile.guardian?.relationship ? `(${profile.guardian.relationship})` : "", profile.guardian?.email, profile.guardian?.phone].filter(Boolean).join(" · ")))}
             {field("Usual insurer", val(insurers.find((i) => i.id === insurerId)?.name ?? (insurerId ? "" : "Self-pay")))}
-            {field("Member / ID no.", val(profile.insurance?.memberId ?? ""))}
+            {field("Member / ID no.", val(profile.insurance?.memberId ?? ""), needView && !profile.insurance?.memberId)}
+            {profile.insurance?.groupNo && field("Group no.", val(profile.insurance.groupNo))}
+            {profile.insurance?.planName && field("Insurance plan name", val(profile.insurance.planName))}
             {field("Relationship to insured", val(profile.insurance?.relationship ?? "self"))}
             {profile.insurance?.relationship && profile.insurance.relationship !== "self" &&
               field("Insured", val([profile.insurance?.insuredFirst, profile.insurance?.insuredLast, profile.insurance?.insuredDob].filter(Boolean).join(" ")))}
           </div>
         ) : (
           <div className="su-card cd-grid">
-            {field("Date of birth", <DobInput value={dob} onChange={setDob} />)}
-            {field("Sex", <select className="ls-in" value={sex} onChange={(e) => setSex(e.target.value)}><option value="">-</option><option value="M">Male</option><option value="F">Female</option><option value="U">Unknown</option></select>)}
+            {field("First name", <input className="ls-in" value={fFirst} onChange={(e) => setFFirst(e.target.value)} />)}
+            {field("Last name", <input className="ls-in" value={fLast} onChange={(e) => setFLast(e.target.value)} />)}
+            <div className="su-hint" style={{ gridColumn: "1 / -1", margin: "-4px 0 2px" }}>Use the exact name the insurer has on file — a mismatch gets claims denied. This updates the name on new CMS-1500s and across the record.</div>
+            {field("Date of birth", <DobInput value={dob} onChange={setDob} />, needEdit && !dob)}
+            {field("Sex", <select className="ls-in" value={sex} onChange={(e) => setSex(e.target.value)}><option value="">-</option><option value="M">Male</option><option value="F">Female</option><option value="U">Unknown</option></select>, needEdit && !sex)}
             {field("Phone", <input className="ls-in" value={phone} onChange={(e) => setPhone(e.target.value)} />)}
             {field("Email", <input className="ls-in" type="email" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@example.com" />)}
+            <div style={{ gridColumn: "1 / -1", margin: "8px 0 -2px", fontWeight: 700, fontSize: "13.5px" }}>Parent / guardian <span style={{ fontWeight: 400, color: "var(--muted)" }}>· responsible for payment (for minors)</span></div>
+            {field("Full name", <input className="ls-in" value={gName} onChange={(e) => setGName(e.target.value)} placeholder="Parent / guardian name" />)}
+            {field("Relationship", <input className="ls-in" value={gRel} onChange={(e) => setGRel(e.target.value)} placeholder="Mother, Father, Guardian…" />)}
+            {field("Email (for invoices)", <input className="ls-in" type="email" inputMode="email" value={gEmail} onChange={(e) => setGEmail(e.target.value)} placeholder="name@example.com" />)}
+            {field("Phone", <input className="ls-in" value={gPhone} onChange={(e) => setGPhone(e.target.value)} />)}
             {field("Usual insurer", <select className="ls-in" value={ins} onChange={(e) => setIns(e.target.value)}><option value="">Self-pay</option>{insurers.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}</select>)}
-            {field("Member / ID no.", <input className="ls-in" value={memberId} onChange={(e) => setMemberId(e.target.value)} />)}
+            {field("Member / ID no.", <input className="ls-in" value={memberId} onChange={(e) => setMemberId(e.target.value)} />, needEdit && !memberId)}
+            {field("Group no.", <input className="ls-in" value={groupNo} onChange={(e) => setGroupNo(e.target.value)} placeholder="box 11" />)}
+            {field("Insurance plan name", <input className="ls-in" value={planName} onChange={(e) => setPlanName(e.target.value)} placeholder="box 11c" />)}
             {field("Relationship to insured", <select className="ls-in" value={relationship} onChange={(e) => setRelationship(e.target.value as typeof relationship)}><option value="self">Self</option><option value="spouse">Spouse</option><option value="child">Child</option><option value="other">Other</option></select>)}
             {relationship !== "self" && <>
               {field("Insured first name", <input className="ls-in" value={insuredFirst} onChange={(e) => setInsuredFirst(e.target.value)} />)}
@@ -892,7 +937,11 @@ export default function ClientDetail({
                   </div>
                 )}
                 {benefit && benefit.remaining <= 0 && (
-                  <p className="cd-refwarn">⚠ {first}&apos;s insurance funds for {benefit.year} are used up ({money(Math.max(0, benefit.remaining))} of {money(benefit.amount)} left). This charge will exceed their available funds.</p>
+                  benefit.runOut === "fullyCovered"
+                    ? <p className="cd-refwarn" style={{ background: "#e5f3ec", color: "#1c6a6e" }}>✓ Benefit used up for {benefit.year} — {benefit.insurerName} now covers this charge 100% (no co-pay).</p>
+                    : benefit.runOut === "clientPays"
+                    ? <p className="cd-refwarn">Benefit used up for {benefit.year} — the client pays 100% of this charge.</p>
+                    : <p className="cd-refwarn">⚠ {first}&apos;s insurance funds for {benefit.year} are used up ({money(Math.max(0, benefit.remaining))} of {money(benefit.amount)} left). This charge will exceed their available funds.</p>
                 )}
                 {acInsurer && chargeAfterReferral(acDate, profile.referral?.endDate) && (
                   <p className="cd-refwarn">⚠ This date is after the referral ends ({profile.referral?.endDate}). It won&apos;t be paid.</p>
@@ -1016,9 +1065,9 @@ export default function ClientDetail({
                               )}
                               <label>Insurer<select className="ls-in" value={ecInsurer} onChange={(e) => setEcInsurer(e.target.value)}><option value="">Self-pay</option>{insurers.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}</select></label>
                               {!ecInsurer && <>
-                                <label>Was it paid?<select className="ls-in" value={ecSelfPay} onChange={(e) => { const v = e.target.value as typeof ecSelfPay; setEcSelfPay(v); if (v === "paid" && !ecPaid) setEcPaid(today); }}><option value="paid">Paid in full</option><option value="owing">Owing</option><option value="waived">Waived</option></select></label>
+                                <label>Was it paid?<select className="ls-in" value={ecSelfPay} onChange={(e) => { const v = e.target.value as typeof ecSelfPay; setEcSelfPay(v); if (v === "paid" && !ecPaid) setEcPaid(today); }}><option value="paid">Paid in full</option><option value="owing">Owing</option><option value="waived">Waived</option><option value="probono">Pro bono</option></select></label>
                                 {ecSelfPay === "owing" && <label>Collected so far<input type="number" step="0.01" min="0" className="ls-in" value={ecCopay} onChange={(e) => setEcCopay(e.target.value)} /></label>}
-                                {ecSelfPay !== "waived" && <label>Paid date <span className="opt">when collected</span><input type="date" className="ls-in" value={ecPaid} max={today} onChange={(e) => setEcPaid(e.target.value)} title="When the self-pay money was collected. Set independently of the date of service." /></label>}
+                                {ecSelfPay !== "waived" && ecSelfPay !== "probono" && <label>Paid date <span className="opt">when collected</span><input type="date" className="ls-in" value={ecPaid} max={today} onChange={(e) => setEcPaid(e.target.value)} title="When the self-pay money was collected. Set independently of the date of service." /></label>}
                               </>}
                               {ecInsurer && <>
                                 <label>Co-pay due<input type="number" step="0.01" min="0" className="ls-in" value={ecDue} onChange={(e) => setEcDue(e.target.value)} /></label>

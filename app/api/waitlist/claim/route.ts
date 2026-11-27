@@ -9,6 +9,8 @@ import { getOffer, winOffer, setOfferAppt, readClaimToken } from "@/lib/waitlist
 import { attachVideoAndCalendar, sendIntakeInvite, sendBookingConfirmation } from "@/lib/bookingCore";
 import { portalToken } from "@/lib/portalAuth";
 import { assessClientIntake, intakeLinkPath, formShortLabel } from "@/lib/intakeRouting";
+import { clientInSystem } from "@/lib/clients";
+import { notifyClinician } from "@/lib/notifications";
 import { caymanWhen } from "@/lib/caymanTime";
 
 export const dynamic = "force-dynamic";
@@ -47,10 +49,14 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "taken", message: "Sorry, someone just claimed this time. You're still on the waitlist for the next opening." }, { status: 409 });
   }
 
-  // New-client intake for this waitlister, same rules as a normal booking.
+  // New-client intake for this waitlister, same rules as a normal booking. We
+  // skip intake for someone already in our client system — only a brand-new name
+  // gets it. (Staff can still send it by hand.) This runs before the appointment
+  // is created, so it reflects the pre-booking roster.
   const assessment = await assessClientIntake(entry.name, serviceName, entry.email);
-  const needsIntake = assessment.requiredForms.length > 0 && assessment.missingForms.length > 0;
-  const intakeStatus = assessment.requiredForms.length === 0 ? "not_required" : (needsIntake ? "pending" : "received");
+  const suppressIntake = await clientInSystem(entry.name, entry.email);
+  const needsIntake = assessment.requiredForms.length > 0 && assessment.missingForms.length > 0 && !suppressIntake;
+  const intakeStatus = assessment.requiredForms.length === 0 || suppressIntake ? "not_required" : (needsIntake ? "pending" : "received");
   const coupleId = assessment.missingForms.includes("couples") ? randomBytes(6).toString("hex") : null;
   const phone = phoneFromNote(entry.note);
 
@@ -63,6 +69,8 @@ export async function POST(req: Request) {
   appt = await attachVideoAndCalendar(appt, { clientName: entry.name, email: entry.email, phone, serviceName, durationMin });
   await setOfferAppt(offer.id, appt.id);
   await setWaitlistStatus(entry.id, "booked");
+  // Notify the clinician: inbox entry + push (a waitlister claimed a freed slot).
+  await notifyClinician(offer.clinicianId, { type: "booking", title: "New booking", body: `${entry.name} · ${serviceName}\n${caymanWhen(appt.startAt)}`, apptId: appt.id }).catch(() => {});
   // Everyone else who was offered this slot goes back to plain "waiting".
   await Promise.all(offer.notifiedEntryIds.filter((id) => id !== entry.id).map((id) => setWaitlistStatus(id, "waiting").catch(() => {})));
 

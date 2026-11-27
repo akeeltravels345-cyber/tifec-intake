@@ -34,7 +34,7 @@ export default async function PayoutStatement({ params, searchParams }: { params
   const biller = CLINICIANS.find((x) => x.billing === "biller");
 
   return (
-    <div className="stmt-wrap">
+    <div className="stmt-wrap classic">
       <div className="stmt-actions">
         <Link href={`/billing/clinician/${id}?y=${year}&m=${month}`} className="bz-link">← Back</Link>
         <PrintButton />

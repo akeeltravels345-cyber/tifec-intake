@@ -29,6 +29,7 @@ export default async function SetupPage() {
       canSeeProvider={isBiller(user.role)}
       billerPct={cfg.billerCommissionPct}
       processingFeePct={cfg.processingFeePct ?? 0}
+      processingFeeStart={cfg.processingFeeStart ?? ""}
       isAdmin={user.clinician.contact === "admin"}
       expenses={cfg.runningExpenses}
       monthlyExpenses={cfg.monthlyExpenses ?? {}}
@@ -37,6 +38,7 @@ export default async function SetupPage() {
       renderingClinicians={CLINICIANS.filter((c) => !c.intakeHidden && c.billing !== "biller").map((c) => ({ id: c.id, name: c.name }))}
       billerName={biller.name}
       billerInitials={initials(biller.name)}
+      servicesInvoice={cfg.servicesInvoice}
     />
   );
 }

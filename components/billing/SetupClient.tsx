@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 import Foldable from "./Foldable";
 
 type CopayType = "none" | "fixed" | "percentage";
-interface Insurer { id: string; name: string; copayType: CopayType; copayRate: number; active: boolean; claimCode?: string; billStyle?: "claim" | "invoice"; email?: string; }
+type BenefitRunOut = "fullyCovered" | "clientPays" | "pause";
+interface Insurer { id: string; name: string; copayType: CopayType; copayRate: number; active: boolean; claimCode?: string; billStyle?: "claim" | "invoice"; email?: string; benefitRunOut?: BenefitRunOut; }
 interface CptVar { label: string; minutes: number; fee: number; }
 interface Cpt { code: string; description: string; active: boolean; variants: CptVar[]; }
 interface Setting { clinicianId: string; retentionPct: number; otherDeductionPct: number; otherDeductionFixed: number; pension: number; pensionPct: number; billerPct: number; billerBasePct: number; billerCommissionApplies: boolean; noPayout: boolean; }
@@ -41,15 +42,22 @@ interface Provider {
   renderingNpi?: Record<string, string>;
 }
 
+interface SvcLine { id: string; description: string; detail?: string; amount: number; }
+interface SvcInvoice { enabled: boolean; payeeName?: string; invoiceNumber?: string; terms?: string; lineItems: SvcLine[]; bankName?: string; accountNumber?: string; routingNumber?: string; }
+
 const money = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 async function post(body: Record<string, unknown>) {
   const res = await fetch("/api/billing/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "Save failed");
 }
 
-export default function SetupClient({ insurers: insIn, cptCodes: cptIn, clinicians, settings: setIn, billerPct: pctIn, processingFeePct: procIn = 0, isAdmin = false, isBillerUser = false, expenses: expIn, monthlyExpenses = {}, currentMonthKey, provider: provIn, renderingClinicians = [], billerName, billerInitials, canManageMoney = true, canSeeProvider = true }: {
+export default function SetupClient({ insurers: insIn, cptCodes: cptIn, clinicians, settings: setIn, billerPct: pctIn, processingFeePct: procIn = 0, isAdmin = false, isBillerUser = false, expenses: expIn, monthlyExpenses = {}, currentMonthKey, provider: provIn, renderingClinicians = [], billerName, billerInitials, canManageMoney = true, canSeeProvider = true, servicesInvoice: svcIn, processingFeeStart: feeStartIn = "" }: {
   insurers: Insurer[]; cptCodes: Cpt[]; clinicians: ClinRef[]; settings: Setting[];
   billerPct: number; processingFeePct?: number; isAdmin?: boolean; expenses: Expense[]; provider?: Provider; renderingClinicians?: ClinRef[];
+  /** The admin's fixed monthly services invoice (Akeel) — owner/admin only. */
+  servicesInvoice?: SvcInvoice;
+  /** Date (YYYY-MM-DD) the processing fee becomes a real deduction; "" = illustrative. */
+  processingFeeStart?: string;
   /** Per-month expense snapshots (key "YYYY-MM"); the current month to default to. */
   monthlyExpenses?: Record<string, Expense[]>; currentMonthKey: string;
   billerName: string; billerInitials: string;
@@ -62,6 +70,8 @@ export default function SetupClient({ insurers: insIn, cptCodes: cptIn, clinicia
 }) {
   const router = useRouter();
   const [toast, setToast] = useState("");
+  const [sendingBackup, setSendingBackup] = useState(false);
+  const [backupMsg, setBackupMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(""), 1800); router.refresh(); };
   const run = async (body: Record<string, unknown>, msg: string) => { try { await post(body); flash(msg); } catch (e) { setToast(e instanceof Error ? e.message : "Error"); setTimeout(() => setToast(""), 2200); } };
 
@@ -86,6 +96,18 @@ export default function SetupClient({ insurers: insIn, cptCodes: cptIn, clinicia
   // Builder processing fee % (admin only) — % of total collected.
   const [procPct, setProcPct] = useState(String(procIn));
   const saveProcFee = (pct: string) => run({ entity: "practice", processingFeePct: Number(pct) || 0 }, "Processing fee saved");
+  // The date the fee becomes a REAL deduction (charged only on cash collected
+  // on/after it). Empty = illustrative only.
+  const [procStart, setProcStart] = useState(feeStartIn || "");
+  const saveProcStart = (d: string) => run({ entity: "practice", processingFeeStart: d }, d ? "Fee start date saved" : "Fee set to illustrative");
+
+  // The admin's fixed monthly services invoice (Akeel). Its own cost line on the
+  // owner overview + a printable invoice; bank details live only in the DB.
+  const [svc, setSvc] = useState<SvcInvoice>(svcIn ?? { enabled: true, lineItems: [] });
+  const svcTotal = svc.lineItems.reduce((t, l) => t + (Number(l.amount) || 0), 0);
+  const setSvcField = (k: keyof SvcInvoice, v: string | boolean) => setSvc((s) => ({ ...s, [k]: v }));
+  const updSvcLine = (i: number, patch: Partial<SvcLine>) => setSvc((s) => ({ ...s, lineItems: s.lineItems.map((l, k) => (k === i ? { ...l, ...patch } : l)) }));
+  const saveSvc = () => run({ entity: "practice", servicesInvoice: svc }, "Services invoice saved");
 
   // Running expenses are PER MONTH: each month can carry its own set. A month with
   // no snapshot inherits the most recent earlier month's (or the base list).
@@ -125,6 +147,43 @@ export default function SetupClient({ insurers: insIn, cptCodes: cptIn, clinicia
     <>
       <div className="su-topbar"><h1 className="su-h1">Setup</h1><p className="su-sub">{canManageMoney ? "The money rules behind every payout — biller commission, running costs, insurers, codes, and clinician splits." : "Insurers, claim codes, service fees, and the practice details that print on your CMS-1500 claims."}</p></div>
 
+      {(canManageMoney || isAdmin) && (
+        <div className="su-sec">
+          <div className="su-sechead"><h2 className="su-sech">Backups</h2><span className="su-hint">Offline copies in case the portal is ever down. They hold full client details, so keep them somewhere secure.</span></div>
+          <div className="su-card" style={{ padding: 16 }}>
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+              <a className="bl-cta" href="/api/admin/continuity" target="_blank" rel="noopener noreferrer">Business continuity pack (print / PDF)</a>
+              <button
+                type="button"
+                className="bl-cta"
+                style={{ background: "transparent", color: "var(--indigo)", border: "1px solid var(--indigo)", cursor: sendingBackup ? "default" : "pointer", opacity: sendingBackup ? 0.6 : 1 }}
+                disabled={sendingBackup}
+                onClick={async () => {
+                  setBackupMsg(null);
+                  setSendingBackup(true);
+                  try {
+                    const r = await fetch("/api/admin/continuity", { method: "POST" });
+                    const d = await r.json().catch(() => ({}));
+                    setBackupMsg(r.ok
+                      ? { ok: true, text: `Sent to ${(d.recipients || []).join(", ") || "your backup address"}.` }
+                      : { ok: false, text: d.error || "Could not send the backup." });
+                  } catch {
+                    setBackupMsg({ ok: false, text: "Could not reach the server." });
+                  } finally {
+                    setSendingBackup(false);
+                  }
+                }}
+              >{sendingBackup ? "Sending…" : "Email me the backup now"}</button>
+              {isAdmin && <a className="bl-cta" style={{ background: "transparent", color: "var(--indigo)", border: "1px solid var(--indigo)" }} href="/api/admin/backup">Full data export (Excel)</a>}
+            </div>
+            {backupMsg && (
+              <p className="su-hint" style={{ margin: "8px 0 0", color: backupMsg.ok ? "var(--pos)" : "var(--neg)" }}>{backupMsg.text}</p>
+            )}
+            <p className="su-hint" style={{ margin: "10px 0 0" }}>The continuity pack is a readable snapshot — the next three weeks&apos; schedule with client phone numbers, every client&apos;s contact and insurance details, who owes money, insured work still to bill, and your clinician / insurer / fee reference — enough to keep seeing clients and billing by hand. Open it and &ldquo;Print / Save as PDF&rdquo;. A copy is also emailed to your backup address automatically each week, and you can send yourself one right now with &ldquo;Email me the backup now&rdquo; &mdash; both need that backup address set first.</p>
+          </div>
+        </div>
+      )}
+
       {/* Biller's own % per clinician — biller only */}
       {isBillerUser && (
       <div className="su-sec">
@@ -148,17 +207,18 @@ export default function SetupClient({ insurers: insIn, cptCodes: cptIn, clinicia
           (read-only) since it's charged to the practice. Hidden from the biller. */}
       {(isAdmin || canManageMoney) && (
       <div className="su-sec">
-        <div className="su-sechead"><h2 className="su-sech">Processing fee {isAdmin && <span className="su-tag">builder</span>}</h2><span className="su-hint">{isAdmin ? "Your platform fee as a % of total cash collected." : "The platform fee charged on every dollar the practice collects — set by your administrator."}</span></div>
+        <div className="su-sechead"><h2 className="su-sech">Processing fee {isAdmin && <span className="su-tag">builder</span>}</h2><span className="su-hint">{isAdmin ? "Your platform fee as a % of total cash collected. Set a start date to make it a REAL deduction from net — it's charged only on cash collected on/after that date, so earlier months are untouched. Leave the date blank to keep it illustrative." : "The platform fee charged on every dollar the practice collects — set by your administrator."}</span></div>
         <div className="su-card su-comm">
-          <div className="who"><div className="av" style={{ background: "linear-gradient(135deg,#7c5cff,#2E3192)" }}>%</div><div><div className="nm">Platform processing fee</div><div className="rl">% of total collected</div></div></div>
+          <div className="who"><div className="av" style={{ background: "linear-gradient(135deg,#7c5cff,#2E3192)" }}>%</div><div><div className="nm">Platform processing fee</div><div className="rl">{procStart ? `Real · from ${procStart}` : "Illustrative (not deducted)"}</div></div></div>
           <div className="rate">
             {isAdmin ? (
               <>
                 <div><div className="ratebox"><input type="number" step="0.5" min="0" value={procPct} onChange={(e) => setProcPct(e.target.value)} onBlur={() => saveProcFee(procPct)} /><span className="pct">%</span></div><div className="basis">of every dollar the practice collects</div></div>
-                <button className="su-save" onClick={() => saveProcFee(procPct)}>Save</button>
+                <div><div className="ratebox"><input type="date" value={procStart} onChange={(e) => setProcStart(e.target.value)} onBlur={() => saveProcStart(procStart)} style={{ border: 0, background: "transparent", font: "inherit", color: "inherit" }} /></div><div className="basis">{procStart ? "real deduction from this date" : "blank = illustrative only"}</div></div>
+                <button className="su-save" onClick={() => { saveProcFee(procPct); saveProcStart(procStart); }}>Save</button>
               </>
             ) : (
-              <div><div className="ratebox readonly">{procPct || 0}<span className="pct">%</span></div><div className="basis">of every dollar the practice collects</div></div>
+              <div><div className="ratebox readonly">{procPct || 0}<span className="pct">%</span></div><div className="basis">{procStart ? `deducted from ${procStart}` : "of every dollar the practice collects"}</div></div>
             )}
           </div>
         </div>
@@ -255,34 +315,75 @@ export default function SetupClient({ insurers: insIn, cptCodes: cptIn, clinicia
           <div style={{ padding: "0 16px 16px", display: "flex", justifyContent: "flex-end" }}><button className="su-save" onClick={() => saveExpenses(expenses)}>Save {monthLabel(expMonth)} expenses</button></div>
         </div>
       </div>
+
+      {/* My services invoice — the admin's fixed monthly fee (Akeel) */}
+      <div className="su-sec">
+        <div className="su-sechead"><h2 className="su-sech">My services invoice<span className="su-tag">{money(svcTotal)}/mo</span></h2><span className="su-hint">Your fixed monthly services fee (website, social, ads, billing upkeep, and so on). It appears as its own &ldquo;{svc.payeeName || "services"}&rdquo; line on the owner overview and as a printable invoice. Bank details are stored privately in the database, never in the app&apos;s code.</span></div>
+        <div className="su-card">
+          <div style={{ padding: "12px 16px" }}>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13 }}><input type="checkbox" className="su-check" checked={svc.enabled} onChange={(e) => setSvcField("enabled", e.target.checked)} /> Show this invoice on the owner dashboard and deduct it from net profit</label>
+          </div>
+          <div className="cd-grid" style={{ borderTop: "1px solid var(--line)" }}>
+            <div className="cd-f"><span className="cd-fl">Payee name</span><input className="ls-in" value={svc.payeeName ?? ""} onChange={(e) => setSvcField("payeeName", e.target.value)} placeholder="e.g. Akeel O'Connor" /></div>
+            <div className="cd-f"><span className="cd-fl">Invoice number</span><input className="ls-in" value={svc.invoiceNumber ?? ""} onChange={(e) => setSvcField("invoiceNumber", e.target.value)} placeholder="e.g. 0014" /></div>
+            <div className="cd-f"><span className="cd-fl">Payment terms</span><input className="ls-in" value={svc.terms ?? ""} onChange={(e) => setSvcField("terms", e.target.value)} placeholder="Due on receipt" /></div>
+          </div>
+          <div className="su-tblwrap"><table className="su-tbl su-exptbl">
+            <thead><tr><th>Item</th><th>Description</th><th className="num">Price (KYD)</th><th aria-label="Remove"></th></tr></thead>
+            <tbody>
+              {svc.lineItems.length === 0 && (<tr><td colSpan={4} className="su-expempty">No line items yet — add your services below.</td></tr>)}
+              {svc.lineItems.map((l, i) => (
+                <tr key={l.id}>
+                  <td className="nm"><input className="su-in" placeholder="e.g. Ongoing website support" value={l.description} onChange={(e) => updSvcLine(i, { description: e.target.value })} /></td>
+                  <td><input className="su-in" placeholder="optional detail" value={l.detail ?? ""} onChange={(e) => updSvcLine(i, { detail: e.target.value })} /></td>
+                  <td className="num"><div className="su-money"><span className="cur">$</span><NumInput className="su-moneyin" value={l.amount} onChange={(v) => updSvcLine(i, { amount: v })} /></div></td>
+                  <td className="act"><button className="su-rm" aria-label={`Remove ${l.description || "line"}`} title="Remove" onClick={() => setSvc((s) => ({ ...s, lineItems: s.lineItems.filter((_, k) => k !== i) }))}>Remove</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table></div>
+          <button className="su-add" onClick={() => setSvc((s) => ({ ...s, lineItems: [...s.lineItems, { id: `svc-${Date.now()}`, description: "", detail: "", amount: 0 }] }))}>+ Add a line</button>
+          <div className="cd-grid" style={{ borderTop: "1px solid var(--line)" }}>
+            <div className="cd-f"><span className="cd-fl">Bank</span><input className="ls-in" value={svc.bankName ?? ""} onChange={(e) => setSvcField("bankName", e.target.value)} placeholder="e.g. Chase" /></div>
+            <div className="cd-f"><span className="cd-fl">Account number</span><input className="ls-in" value={svc.accountNumber ?? ""} onChange={(e) => setSvcField("accountNumber", e.target.value)} /></div>
+            <div className="cd-f"><span className="cd-fl">Routing number</span><input className="ls-in" value={svc.routingNumber ?? ""} onChange={(e) => setSvcField("routingNumber", e.target.value)} /></div>
+          </div>
+          <div style={{ padding: "12px 16px 16px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+            <a href="/billing/services-invoice" target="_blank" rel="noreferrer" style={{ fontSize: 13, color: "var(--teal, #2E8E93)", fontWeight: 600 }}>View invoice →</a>
+            <button className="su-save" onClick={saveSvc}>Save services invoice</button>
+          </div>
+        </div>
+      </div>
       </>)}
 
       <div className="su-two">
         {/* Insurers */}
         <div className="su-sec">
-          <div className="su-sechead"><h2 className="su-sech">Insurers &amp; co-pay</h2></div>
+          <div className="su-sechead"><h2 className="su-sech">Insurers &amp; co-pay</h2><span className="su-hint"><b>Benefit cap</b> turns on the auto-calculator: the co-pay % draws down each client&apos;s annual insurance benefit, and once it&apos;s used up coverage switches per the rule you pick. Leave it on <b>Flat %</b> for a plain co-pay with no annual cap (today&apos;s behaviour).</span></div>
           <div className="su-card"><Foldable unit="insurers" rowSelector="tbody > tr:not(:last-child)"><div className="su-tblwrap"><table className="su-tbl">
-            <thead><tr><th className="grow">Insurer</th><th>Co-pay</th><th className="num">Rate</th><th>Claim code</th><th>Bill by</th><th>Claims email</th><th></th></tr></thead>
+            <thead><tr><th className="grow">Insurer</th><th>Co-pay</th><th className="num">Rate</th><th>Claim code</th><th>Bill by</th><th>Benefit cap</th><th>Claims email</th><th></th></tr></thead>
             <tbody>
               {ins.map((x, i) => (
                 <tr key={x.id}>
                   <td className="nm grow"><input className="su-in" value={x.name} onChange={(e) => setIns(upd(ins, i, { name: e.target.value }))} /></td>
-                  <td><select className="su-sel" value={x.copayType} onChange={(e) => setIns(upd(ins, i, { copayType: e.target.value as CopayType }))}><option value="none">None</option><option value="fixed">Fixed $</option><option value="percentage">% of cost</option></select></td>
+                  <td><select className="su-sel copay" value={x.copayType} onChange={(e) => setIns(upd(ins, i, { copayType: e.target.value as CopayType }))}><option value="none">None</option><option value="fixed">Fixed $</option><option value="percentage">% of cost</option></select></td>
                   <td className="num"><NumInput className="su-in numwide" value={x.copayRate} disabled={x.copayType === "none"} onChange={(v) => setIns(upd(ins, i, { copayRate: v }))} /></td>
                   <td><input className="su-in short" placeholder="e.g. 362" value={x.claimCode ?? ""} onChange={(e) => setIns(upd(ins, i, { claimCode: e.target.value }))} /></td>
-                  <td><select className="su-sel" title="How claims for this payer are generated" value={x.billStyle === "invoice" ? "invoice" : "claim"} onChange={(e) => setIns(upd(ins, i, { billStyle: e.target.value === "invoice" ? "invoice" : "claim" }))}><option value="claim">CMS-1500</option><option value="invoice">Invoice</option></select></td>
-                  <td><input className="su-in" type="email" placeholder="claims@payer.ky" value={x.email ?? ""} onChange={(e) => setIns(upd(ins, i, { email: e.target.value }))} /></td>
-                  <td><div className="su-actions"><button className="su-save" onClick={() => run({ entity: "insurer", id: x.id, name: x.name, copayType: x.copayType, copayRate: x.copayRate, claimCode: x.claimCode ?? "", billStyle: x.billStyle === "invoice" ? "invoice" : "claim", email: x.email ?? "", active: true }, "Saved")}>Save</button><button className="su-del" onClick={() => run({ entity: "insurer", action: "delete", id: x.id }, "Removed")}>×</button></div></td>
+                  <td><select className="su-sel billby" title="How claims for this payer are generated" value={x.billStyle === "invoice" ? "invoice" : "claim"} onChange={(e) => setIns(upd(ins, i, { billStyle: e.target.value === "invoice" ? "invoice" : "claim" }))}><option value="claim">CMS-1500</option><option value="invoice">Invoice</option></select></td>
+                  <td><select className="su-sel benefit" title="What happens once the client's annual insurance benefit is used up" value={x.benefitRunOut ?? ""} onChange={(e) => setIns(upd(ins, i, { benefitRunOut: (e.target.value || undefined) as BenefitRunOut | undefined }))}><option value="">Flat % (no cap)</option><option value="fullyCovered">Cap → 100% covered</option><option value="clientPays">Cap → client pays</option><option value="pause">Cap → pause</option></select></td>
+                  <td><input className="su-in email" type="email" placeholder="claims@payer.ky" value={x.email ?? ""} onChange={(e) => setIns(upd(ins, i, { email: e.target.value }))} /></td>
+                  <td><div className="su-actions"><button className="su-save" onClick={() => run({ entity: "insurer", id: x.id, name: x.name, copayType: x.copayType, copayRate: x.copayRate, claimCode: x.claimCode ?? "", billStyle: x.billStyle === "invoice" ? "invoice" : "claim", email: x.email ?? "", benefitRunOut: x.benefitRunOut ?? "", active: true }, "Saved")}>Save</button><button className="su-del" onClick={() => run({ entity: "insurer", action: "delete", id: x.id }, "Removed")}>×</button></div></td>
                 </tr>
               ))}
               <tr>
                 <td className="grow"><input className="su-in" placeholder="New insurer" value={newIns.name} onChange={(e) => setNewIns({ ...newIns, name: e.target.value })} /></td>
-                <td><select className="su-sel" value={newIns.copayType} onChange={(e) => setNewIns({ ...newIns, copayType: e.target.value as CopayType })}><option value="none">None</option><option value="fixed">Fixed $</option><option value="percentage">% of cost</option></select></td>
+                <td><select className="su-sel copay" value={newIns.copayType} onChange={(e) => setNewIns({ ...newIns, copayType: e.target.value as CopayType })}><option value="none">None</option><option value="fixed">Fixed $</option><option value="percentage">% of cost</option></select></td>
                 <td className="num"><NumInput className="su-in numwide" value={newIns.copayRate} onChange={(v) => setNewIns({ ...newIns, copayRate: v })} /></td>
                 <td><input className="su-in short" placeholder="e.g. 362" value={newIns.claimCode ?? ""} onChange={(e) => setNewIns({ ...newIns, claimCode: e.target.value })} /></td>
-                <td><select className="su-sel" value={newIns.billStyle === "invoice" ? "invoice" : "claim"} onChange={(e) => setNewIns({ ...newIns, billStyle: e.target.value === "invoice" ? "invoice" : "claim" })}><option value="claim">CMS-1500</option><option value="invoice">Invoice</option></select></td>
-                <td><input className="su-in" type="email" placeholder="claims@payer.ky" value={newIns.email ?? ""} onChange={(e) => setNewIns({ ...newIns, email: e.target.value })} /></td>
-                <td><div className="su-actions"><button className="su-save" disabled={!newIns.name.trim()} onClick={() => { run({ entity: "insurer", name: newIns.name, copayType: newIns.copayType, copayRate: newIns.copayRate, claimCode: newIns.claimCode ?? "", billStyle: newIns.billStyle === "invoice" ? "invoice" : "claim", email: newIns.email ?? "", active: true }, "Added"); setNewIns({ id: "", name: "", copayType: "none", copayRate: 0, active: true }); }}>Add</button></div></td>
+                <td><select className="su-sel billby" value={newIns.billStyle === "invoice" ? "invoice" : "claim"} onChange={(e) => setNewIns({ ...newIns, billStyle: e.target.value === "invoice" ? "invoice" : "claim" })}><option value="claim">CMS-1500</option><option value="invoice">Invoice</option></select></td>
+                <td><select className="su-sel benefit" value={newIns.benefitRunOut ?? ""} onChange={(e) => setNewIns({ ...newIns, benefitRunOut: (e.target.value || undefined) as BenefitRunOut | undefined })}><option value="">Flat % (no cap)</option><option value="fullyCovered">Cap → 100% covered</option><option value="clientPays">Cap → client pays</option><option value="pause">Cap → pause</option></select></td>
+                <td><input className="su-in email" type="email" placeholder="claims@payer.ky" value={newIns.email ?? ""} onChange={(e) => setNewIns({ ...newIns, email: e.target.value })} /></td>
+                <td><div className="su-actions"><button className="su-save" disabled={!newIns.name.trim()} onClick={() => { run({ entity: "insurer", name: newIns.name, copayType: newIns.copayType, copayRate: newIns.copayRate, claimCode: newIns.claimCode ?? "", billStyle: newIns.billStyle === "invoice" ? "invoice" : "claim", email: newIns.email ?? "", benefitRunOut: newIns.benefitRunOut ?? "", active: true }, "Added"); setNewIns({ id: "", name: "", copayType: "none", copayRate: 0, active: true }); }}>Add</button></div></td>
               </tr>
             </tbody>
           </table></div></Foldable></div>

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getCurrentClinician } from "@/lib/auth";
 import { billingRoleOf, canMarkBilled } from "@/lib/billingRole";
 import { getSession, deleteSession, updateSession } from "@/lib/billing";
+import { clearBillingSessionLink } from "@/lib/scheduling";
 import { logChange } from "@/lib/db";
 
 const isDate = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
@@ -48,11 +49,11 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   const bodyPaid = isDate(body.paidDate) ? String(body.paidDate) : null;
   const billedDate = stage === "tobill" ? null : (bodyBilled ?? session.billedDate ?? dateOfService);
   const paidDate = settled ? (bodyPaid ?? session.paidDate ?? dateOfService) : null;
-  // Uncollected-amount disposition: self-pay owing/waived, or an insured co-pay
-  // waived (write-off). Anything else is null (collected / didn't-collect-owed).
+  // Uncollected-amount disposition: self-pay owing/waived/pro bono, or an insured
+  // co-pay waived (write-off). Anything else is null (collected / didn't-collect-owed).
   const selfPayStatus = insurerId
     ? (body.selfPayStatus === "waived" ? "waived" : null)
-    : (body.selfPayStatus === "owing" || body.selfPayStatus === "waived" ? body.selfPayStatus : null);
+    : (body.selfPayStatus === "owing" || body.selfPayStatus === "waived" || body.selfPayStatus === "probono" ? body.selfPayStatus : null);
 
   // Service (CPT) codes: only replace them when a valid non-empty list is sent;
   // otherwise leave the existing codes untouched.
@@ -67,6 +68,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   const changes: string[] = [];
   if ((insurerId || null) !== (session.insurerId || null)) changes.push("changed insurer");
   if (selfPayStatus === "waived" && session.selfPayStatus !== "waived") changes.push(insurerId ? "waived the co-pay" : "waived the balance");
+  if (selfPayStatus === "probono" && session.selfPayStatus !== "probono") changes.push("marked pro bono");
   if (stage === "writeoff" && curStage !== "writeoff") changes.push("wrote off the claim");
   if (stage === "writedown" && curStage !== "writedown") changes.push("wrote down the claim");
   if (paid && curStage !== "paid") changes.push("marked paid");
@@ -98,6 +100,9 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
 
   const ok = await deleteSession(id);
   if (!ok) return NextResponse.json({ error: "Charge not found." }, { status: 404 });
+  // Un-link any scheduled appointment that was logged via this session, so the
+  // calendar stops showing it as "logged" and it can be logged again.
+  try { await clearBillingSessionLink(id); } catch { /* best-effort */ }
   await logChange(me.id, `session:${id}`, "delete", "deleted a charge");
   return NextResponse.json({ ok: true });
 }

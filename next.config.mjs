@@ -38,7 +38,7 @@ const nextConfig = {
   // logo on the emailed PDF. Vercel doesn't bundle public/ into a function by
   // default, so trace the file into any billing route that generates a PDF.
   outputFileTracingIncludes: {
-    "/api/billing/**": ["./public/tifec-mark.png", "./public/tifec-logo.png"],
+    "/api/billing/**": ["./public/tifec-mark.png", "./public/tifec-logo.png", "./public/cms1500-0805.jpg"],
   },
   // Pin the workspace root so Next doesn't get confused by other lockfiles
   // that may exist higher up in the home directory.
@@ -47,6 +47,13 @@ const nextConfig = {
   },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
+  },
+  async redirects() {
+    // "/clients" is an intuitive guess (the nav label is "Clients"), but the
+    // page lives at /billing/clients. Send the bare path there instead of 404.
+    return [
+      { source: "/clients", destination: "/billing/clients", permanent: false },
+    ];
   },
 };
 

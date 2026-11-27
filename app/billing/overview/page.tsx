@@ -1,9 +1,9 @@
 import { redirect } from "next/navigation";
 import { caymanToday, caymanYearMonth } from "@/lib/caymanTime";
 import { getBillingUser, canSeeBusiness } from "@/lib/billingRole";
-import { listSessions, listInsurers, getClinicianSettings, getPracticeConfig, runningExpensesTotalForMonth, expensesForMonth } from "@/lib/billing";
-import { computeClinicianMonth, computeBusinessMonth, computeBottomLine, insurancePortion, ageDays } from "@/lib/billingCalc";
-import { CLINICIANS } from "@/lib/clinicians";
+import { listSessions, listInsurers, getClinicianSettings, getPracticeConfig, runningExpensesTotalForMonth, expensesForMonth, servicesInvoiceTotal } from "@/lib/billing";
+import { computeClinicianMonth, computeBusinessMonth, computeBottomLine, collectedInMonthSince, insurancePortion, ageDays } from "@/lib/billingCalc";
+import { CLINICIANS, isSystemAdmin } from "@/lib/clinicians";
 import { listBuilderTasks } from "@/lib/builderTasks";
 import OverviewClient, { type OverviewData, type ClinRow } from "@/components/billing/OverviewClient";
 
@@ -36,7 +36,14 @@ export default async function OwnerOverview({ searchParams }: { searchParams: Pr
   const prev = bizFor(prevY, prevM);
   const expensesTotal = runningExpensesTotalForMonth(cfg, year, month);
   const monthExpenses = expensesForMonth(cfg, year, month).expenses;
-  const bottom = computeBottomLine(biz, expensesTotal, cfg.processingFeePct ?? 0);
+  const servicesTotal = servicesInvoiceTotal(cfg);
+  // Platform fee goes live as a real deduction on cfg.processingFeeStart, charged
+  // only on cash collected on/after that date — so the feeable base for this month
+  // is the collections since the start (full month once the start has passed).
+  const feeStart = cfg.processingFeeStart;
+  const feeApplied = !!feeStart && (cfg.processingFeePct ?? 0) > 0;
+  const feeBase = feeStart ? collectedInMonthSince(allSessions, year, month, feeStart) : biz.collected;
+  const bottom = computeBottomLine(biz, expensesTotal, cfg.processingFeePct ?? 0, servicesTotal, feeBase, feeApplied);
   // The illustrative processing-fee line is admin-only (the builder).
   const isAdmin = user.clinician.contact === "admin";
   // The builder worklist is a builder tool, so it only mounts on the overview for
@@ -80,6 +87,39 @@ export default async function OwnerOverview({ searchParams }: { searchParams: Pr
       revenueGenerated: c.revenueGenerated, billed: c.billedFromThisMonth, outstandingThisMonth: c.outstandingThisMonth, copay: c.copayThisMonth, uncollectedCopay: c.uncollectedCopay, waivedCopay: c.waivedCopay,
     }));
 
+  // The admin (Akeel) draws no clinical payout — his "payout" is the fixed monthly
+  // services invoice. Show it as his row's figure and link the row to the invoice,
+  // so his line properly represents what he's paid (not an empty $0 clinical page).
+  if (servicesTotal > 0) {
+    const adminClin = CLINICIANS.find((c) => isSystemAdmin(c));
+    if (adminClin) {
+      const existing = clinicians.find((r) => r.id === adminClin.id);
+      if (existing) { existing.payout = servicesTotal; existing.servicesInvoice = true; }
+      else clinicians.push({
+        id: adminClin.id, name: adminClin.name, role: "",
+        appts: 0, collected: 0, owed: 0, payout: servicesTotal,
+        revenueGenerated: 0, billed: 0, outstandingThisMonth: 0, copay: 0, uncollectedCopay: 0, waivedCopay: 0,
+        servicesInvoice: true,
+      });
+    }
+  }
+
+  // The biller (Nick) is paid by commission, not clinical collections, so he's
+  // filtered out of the clinician list above. Always show his row — with his
+  // commission as the figure and a link to his payout statement — so his pay is
+  // represented alongside everyone else's, even in a month with no collections yet.
+  const billerClin = CLINICIANS.find((c) => c.billing === "biller");
+  if (billerClin) {
+    const existing = clinicians.find((r) => r.id === billerClin.id);
+    if (existing) { existing.payout = bottom.billerCommission; existing.billerStatement = true; }
+    else clinicians.push({
+      id: billerClin.id, name: billerClin.name, role: "",
+      appts: 0, collected: 0, owed: 0, payout: bottom.billerCommission,
+      revenueGenerated: 0, billed: 0, outstandingThisMonth: 0, copay: 0, uncollectedCopay: 0, waivedCopay: 0,
+      billerStatement: true,
+    });
+  }
+
   const data: OverviewData = {
     year, month, monthName: MONTHS[month - 1], prevMonthName: MONTHS[prevM - 1],
     earned, earnedCollected, earnedOwed: thisMonthOutstanding,
@@ -97,6 +137,10 @@ export default async function OwnerOverview({ searchParams }: { searchParams: Pr
     isAdmin,
     builderTasks,
     worklistChip,
+    servicesInvoice: cfg.servicesInvoice?.enabled && servicesTotal > 0
+      ? { payee: cfg.servicesInvoice.payeeName || "Services", total: servicesTotal }
+      : null,
+    processingFeeStart: feeStart ?? null,
   };
 
   return <OverviewClient data={data} />;

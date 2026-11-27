@@ -3,21 +3,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import DobInput from "./DobInput";
+import { computeCopay } from "@/lib/billingCalc";
 
-interface InsurerOpt { id: string; name: string; copayType: "none" | "fixed" | "percentage"; copayRate: number; }
+interface InsurerOpt { id: string; name: string; copayType: "none" | "fixed" | "percentage"; copayRate: number; benefitRunOut?: "fullyCovered" | "clientPays" | "pause"; }
 interface CptVar { label: string; minutes: number; fee: number; }
 interface CptOpt { code: string; description: string; fee: number; hrs: number; variants?: CptVar[]; }
-interface ClientOpt { id?: string | null; first: string; last: string; insurerId: string | null; lastVisit: string; visits: number; referralEnd?: string | null; }
+interface ClientOpt { id?: string | null; first: string; last: string; insurerId: string | null; lastVisit: string; visits: number; referralEnd?: string | null; remainingBenefit?: number; }
 const clientKey = (f: string, l: string) => `${f}|${l}`.toLowerCase().trim();
 
 const money = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
-function suggestCopay(ins: InsurerOpt | undefined, total: number): number {
-  if (!ins) return 0;
-  if (ins.copayType === "fixed") return round2(ins.copayRate);
-  if (ins.copayType === "percentage") return round2((total * ins.copayRate) / 100);
-  return 0;
-}
 
 export default function SessionForm({ insurers, cptCodes, clients = [], forClinicians = [], usualCodes = [], alreadyLogged = [], today = "", prefill }: {
   insurers: InsurerOpt[]; cptCodes: CptOpt[]; clients?: ClientOpt[];
@@ -41,6 +36,7 @@ export default function SessionForm({ insurers, cptCodes, clients = [], forClini
     notes?: string;
     codes?: string[];
     serviceName?: string;
+    nextApptId?: string | null; // the next unlogged visit that day — powers "Save & next appointment"
   };
 }) {
   const router = useRouter();
@@ -63,7 +59,7 @@ export default function SessionForm({ insurers, cptCodes, clients = [], forClini
   // Whether this visit goes through insurance or is paid in full on the day.
   // Kept separate from the insurer itself: an insured client may still choose
   // to pay upfront for a session, which is common in a psychology practice.
-  const [payMode, setPayMode] = useState<"insurance" | "upfront">(prefill?.insurerId ? "insurance" : "upfront");
+  const [payMode, setPayMode] = useState<"insurance" | "upfront" | "probono">(prefill?.insurerId ? "insurance" : "upfront");
   // Self-pay disposition: paid in full now, owing (running balance), or waived.
   const [selfPay, setSelfPay] = useState<"paid" | "owing" | "waived">("paid");
   const [collectedNow, setCollectedNow] = useState("");
@@ -82,10 +78,10 @@ export default function SessionForm({ insurers, cptCodes, clients = [], forClini
 
   /** Paying upfront means no insurer at all, so the money model treats the
    *  whole fee as collected at the visit. */
-  function switchPay(next: "insurance" | "upfront") {
+  function switchPay(next: "insurance" | "upfront" | "probono") {
     if (next === payMode) return;
     setPayMode(next);
-    if (next === "upfront") setInsurerId("");
+    if (next !== "insurance") setInsurerId(""); // self-pay and pro bono carry no insurer
     resetCopay();
   }
 
@@ -146,7 +142,14 @@ export default function SessionForm({ insurers, cptCodes, clients = [], forClini
   // A short label that shows multiplicity, e.g. "99355 ×2, 90837" — used in the
   // summary card and the "logged" confirmation so units are always visible.
   const codeSummary = useMemo(() => codes.map((c) => (unitsOf(c) > 1 ? `${c} ×${unitsOf(c)}` : c)).join(", "), [codes, unitsByCode]);
-  const suggested = suggestCopay(insurer, totalCost);
+  // The client's remaining annual insurance benefit (when they're a known client
+  // with a benefit set). Lets the co-pay auto-respond to a benefit-capped payer.
+  const selectedClient = useMemo(() => (pickedId ? clients.find((c) => c.id === pickedId) : picked ? clients.find((c) => clientKey(c.first, c.last) === picked) : undefined), [clients, pickedId, picked]);
+  const remainingBenefit = selectedClient?.remainingBenefit;
+  // One shared calculator (benefit drawdown + run-out + straddle). With no benefit
+  // cap on the payer it's exactly the old flat co-pay.
+  const coverage = useMemo(() => computeCopay(insurer, totalCost, remainingBenefit ?? Infinity), [insurer, totalCost, remainingBenefit]);
+  const suggested = coverage.copayDue;
   // The co-pay figure the clinician enters is what was DUE (defaults to the
   // insurer's suggested rule). Whether it was collected depends on copayDisp:
   //   collected → taken at the visit; didn't collect → owed (biller invoices);
@@ -157,7 +160,8 @@ export default function SessionForm({ insurers, cptCodes, clients = [], forClini
   // Discount applies to self-pay only; the charged total is the fee less the discount.
   const discPct = payMode === "upfront" ? Math.min(100, Math.max(0, Number(discountPct) || 0)) : 0;
   const chargedTotal = discPct > 0 ? round2(totalCost * (1 - discPct / 100)) : totalCost;
-  const collectedAtVisit = insurerId ? copayCollected
+  const collectedAtVisit = payMode === "probono" ? 0
+    : insurerId ? copayCollected
     : selfPay === "owing" ? Math.min(chargedTotal, Number(collectedNow) || 0)
     : selfPay === "waived" ? 0
     : chargedTotal;
@@ -206,10 +210,32 @@ export default function SessionForm({ insurers, cptCodes, clients = [], forClini
     try {
       const res = await fetch("/api/billing/sessions", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ clientFirst: first.trim(), clientLast: last.trim(), clientId: mode === "returning" ? pickedId : null, dob: mode === "new" && dob ? dob : null, insurerId: insurerId || null, dateOfService: dos, cptCodes: expandedCodes, durationHours: duration, totalCost: chargedTotal, copayCollected: payMode === "insurance" ? copayCollected : (selfPay === "owing" ? Number(collectedNow) || 0 : 0), copayDue: payMode === "insurance" ? copayDue : 0, selfPayStatus: payMode === "insurance" ? (copayDisp === "waived" ? "waived" : null) : (selfPay === "paid" ? null : selfPay), notes: finalNotes, ...(forId ? { clinicianId: forId } : {}) }),
+        body: JSON.stringify({ clientFirst: first.trim(), clientLast: last.trim(), clientId: mode === "returning" ? pickedId : null, dob: mode === "new" && dob ? dob : null, insurerId: insurerId || null, dateOfService: dos, cptCodes: expandedCodes, durationHours: duration, totalCost: chargedTotal, copayCollected: payMode === "insurance" ? copayCollected : (payMode === "upfront" && selfPay === "owing" ? Number(collectedNow) || 0 : 0), copayDue: payMode === "insurance" ? copayDue : 0, selfPayStatus: payMode === "probono" ? "probono" : payMode === "insurance" ? (copayDisp === "waived" ? "waived" : null) : (selfPay === "paid" ? null : selfPay), notes: finalNotes, ...(forId ? { clinicianId: forId } : {}) }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not save the session.");
+      // Confirming a scheduled visit (arrived from the calendar): link the new
+      // session back to the appointment — marks it seen + billed, so it drops
+      // off the calendar's "to log" and feeds the payout + billing queue.
+      if (prefill?.appointmentId) {
+        try {
+          await fetch("/api/scheduling/appointments", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "update", id: prefill.appointmentId, status: "seen", billingSessionId: data.id }),
+          });
+        } catch { /* session is saved; linking is best-effort */ }
+        // "Save & next appointment": jump straight to the next unlogged visit
+        // that day (computed server-side, in time order, already-logged ones
+        // skipped). The changing fromAppt remounts this form with fresh prefill.
+        if (andAnother && prefill.nextApptId) {
+          router.push(`/billing/sessions/new?fromAppt=${prefill.nextApptId}`);
+          router.refresh();
+          return;
+        }
+        router.push("/schedule");
+        router.refresh();
+        return;
+      }
       if (andAnother) {
         // A clinician logging a day's work does several in a row, so keep the
         // date and clear only what changes from one client to the next.
@@ -222,19 +248,6 @@ export default function SessionForm({ insurers, cptCodes, clients = [], forClini
         // entry can interrupt the next rapid entry (the reported "second one won't
         // save"). The session is already saved server-side; the payout/roster views
         // refresh when the clinician leaves the form (Save session, or Back).
-        return;
-      }
-      // Confirming a scheduled visit: link the new session back to the
-      // appointment (marks it seen + billed) and return to the calendar.
-      if (prefill?.appointmentId) {
-        try {
-          await fetch("/api/scheduling/appointments", {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ action: "update", id: prefill.appointmentId, status: "seen", billingSessionId: data.id }),
-          });
-        } catch { /* session is saved; linking is best-effort */ }
-        router.push("/schedule");
-        router.refresh();
         return;
       }
       router.push("/billing/me");
@@ -400,6 +413,9 @@ export default function SessionForm({ insurers, cptCodes, clients = [], forClini
               <button type="button" role="tab" aria-selected={payMode === "insurance"} className={`ls-mode ${payMode === "insurance" ? "on" : ""}`} onClick={() => switchPay("insurance")}>
                 Through insurance<small>co-pay now, rest billed</small>
               </button>
+              <button type="button" role="tab" aria-selected={payMode === "probono"} className={`ls-mode ${payMode === "probono" ? "on" : ""}`} onClick={() => switchPay("probono")}>
+                Pro bono<small>free care, no charge</small>
+              </button>
             </div>
             {payMode === "insurance" && (
               <select className="ls-sel" style={{ marginTop: 10 }} value={insurerId} onChange={(e) => { setInsurerId(e.target.value); resetCopay(); }} aria-label="Insurance provider">
@@ -561,6 +577,17 @@ export default function SessionForm({ insurers, cptCodes, clients = [], forClini
                     ? <>Based on <b>{insurer?.name}</b> rules, the co-pay due should be <b>{money(suggested)}</b>. Plans vary from client to client — enter the specific amount for this client.</>
                     : <><b>{insurer?.name}</b> has no standard co-pay. Enter an amount only if this client&apos;s plan requires one.</>}
                 </p>
+                {coverage.coverage !== "flat" && (
+                  <p className="ls-help" style={{ marginTop: -4, fontWeight: 500, color: coverage.coverage === "benefitFull" ? "#1f7a5c" : coverage.coverage === "benefitPaused" ? "#9a3b2a" : "var(--muted)" }}>
+                    {coverage.coverage === "benefitFull"
+                      ? <>✓ <b>100% covered</b> — this client&apos;s annual insurance benefit is used up, so <b>{insurer?.name}</b> covers this visit in full (no co-pay).</>
+                      : coverage.coverage === "benefitClientPays"
+                      ? <>Annual benefit used up — per <b>{insurer?.name}</b>&apos;s rule the client now pays in full for the rest of the benefit year.</>
+                      : coverage.coverage === "benefitPaused"
+                      ? <>Annual benefit used up — <b>{insurer?.name}</b> needs review before billing further.</>
+                      : <>Insurance benefit drawing down — about <b>{money(coverage.remainingAfter)}</b> of this client&apos;s benefit left after this visit.</>}
+                  </p>
+                )}
                 <div style={{ width: 170, marginBottom: 10 }}>
                   <span className="ls-sublab">{copayDisp === "collected" ? "Amount collected" : "Amount due"}</span>
                   <div className="ls-money"><span className="cur">$</span><input className="ls-in" type="number" step="0.01" min="0" placeholder="0.00" value={collectedTouched ? collectedInput : (suggested ? String(suggested) : "")} onChange={(e) => { setCollectedTouched(true); setCollectedInput(e.target.value); }} /></div>
@@ -584,9 +611,17 @@ export default function SessionForm({ insurers, cptCodes, clients = [], forClini
           {saved && <div className="ls-saved">{saved} Ready for the next one.</div>}
           <div className="ls-submit">
             <button type="submit" className="ls-save" disabled={busy}>{busy ? "Saving…" : "Save session"}</button>
-            <button type="button" className="ls-savemore" disabled={busy} onClick={(e) => submit(e, true)}>
-              Save &amp; log another
-            </button>
+            {prefill?.appointmentId
+              ? prefill.nextApptId && (
+                  <button type="button" className="ls-savemore" disabled={busy} onClick={(e) => submit(e, true)}>
+                    Save &amp; next appointment
+                  </button>
+                )
+              : (
+                  <button type="button" className="ls-savemore" disabled={busy} onClick={(e) => submit(e, true)}>
+                    Save &amp; log another
+                  </button>
+                )}
           </div>
         </div>
       </div>
@@ -601,7 +636,9 @@ export default function SessionForm({ insurers, cptCodes, clients = [], forClini
         </div>
         <div className="ls-sline"><span className="k"><span className="ls-dot" style={{ background: "var(--teal)" }} />Collected at visit</span><span className="v">{money(collectedAtVisit)}</span></div>
         <div className="ls-sline"><span className="k"><span className="ls-dot" style={{ background: "var(--indigo)" }} />Billed to insurance</span><span className="v">{money(billedToInsurance)}</span></div>
-        {insurerId ? (
+        {payMode === "probono" ? (
+          <div className="ls-status self"><span className="ic">♥</span><span>Pro bono — free care. The {money(totalCost)} fee is recorded as pro bono value only; nothing is billed or collected.</span></div>
+        ) : insurerId ? (
           <div className="ls-status ins"><span className="ic">→</span><span>{money(billedToInsurance)} enters the billing queue for <b>{insurer?.name}</b> once you save.</span></div>
         ) : (
           selfPay === "owing" ? (

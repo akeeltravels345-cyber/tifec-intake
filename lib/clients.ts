@@ -30,6 +30,14 @@ export interface ClientProfile {
   };                            // box 5
   phone?: string;               // box 5
   email?: string;               // client contact email
+  // Parent / guardian — the responsible party who pays (for minors). When set,
+  // invoices and billing contact default to the guardian, not the child.
+  guardian?: {
+    name?: string;              // parent/guardian full name
+    relationship?: string;      // e.g. Mother, Father, Guardian
+    email?: string;             // where invoices/receipts go
+    phone?: string;
+  };
   insurance?: {
     memberId?: string;          // insured's ID number (box 1a)
     groupNo?: string;           // box 11
@@ -319,6 +327,22 @@ async function saveClientFields(id: string, insurerId: string | null, identityKe
   writeJson(FILE, all);
 }
 
+/** Like saveClientFields but also rewrites the encrypted name and its blind
+ *  indexes — used when a client is renamed (e.g. to match the insurer's records
+ *  so claims aren't denied on a name mismatch). */
+async function saveClientNameFields(id: string, nameEnc: string, nameKey: string, insurerId: string | null, identityKey: string, profileEnc: string | null) {
+  if (usePostgres) {
+    const sql = await pg();
+    await sql`UPDATE billing_clients SET name_enc = ${nameEnc}, name_key = ${nameKey}, insurer_id = ${insurerId}, identity_key = ${identityKey}, profile_enc = ${profileEnc} WHERE id = ${id}`;
+    return;
+  }
+  const all = readJson<StoredClient[]>(FILE, []);
+  const s = all.find((x) => x.id === id);
+  if (!s) return;
+  s.nameEnc = nameEnc; s.nameKey = nameKey; s.insurerId = insurerId; s.identityKey = identityKey; s.profileEnc = profileEnc;
+  writeJson(FILE, all);
+}
+
 /** Merge two profiles, keeping existing non-empty values and filling gaps from
  *  the incoming one (so a later import can enrich a sparse record). */
 function mergeProfile(existing: ClientProfile, incoming: ClientProfile): ClientProfile {
@@ -337,6 +361,30 @@ export interface ClientInput {
   profile?: ClientProfile;
 }
 
+/** Normalised contact emails on a profile (the client's and the guardian's) —
+ *  used as an identity signal when matching, so a shared email proves two
+ *  same-name records are the same person. */
+function emailsOf(p: ClientProfile): string[] {
+  return [p.email, p.guardian?.email].map((e) => (e || "").trim().toLowerCase()).filter(Boolean);
+}
+
+/** A date-format-independent birthday key: the 4-digit year plus the other two
+ *  numbers (day/month, order-independent), so "2010-05-14", "05/14/2010" and
+ *  "14/05/2010" all compare equal. This matters because the stored blind index
+ *  only matches an IDENTICAL DOB string, so the same birthday written in a
+ *  different format would otherwise look like a new person and duplicate the
+ *  record. Falls back to the lowercased raw string for an unfamiliar shape. */
+function dobKey(dob?: string): string {
+  const s = (dob || "").trim();
+  if (!s) return "";
+  const nums = s.match(/\d+/g);
+  if (!nums || nums.length < 3) return s.toLowerCase();
+  const yi = nums.findIndex((n) => n.length === 4);
+  if (yi === -1) return s.toLowerCase();
+  const rest = nums.filter((_, i) => i !== yi).map((n) => n.padStart(2, "0")).sort();
+  return `${nums[yi]}-${rest.join("-")}`;
+}
+
 interface EnsureResult { client: StoredClient; created: boolean; linked: boolean }
 
 /** Find-or-create a practice-level client by NAME + DOB, then make sure the
@@ -352,22 +400,34 @@ async function ensureClient(clinicianId: string, input: ClientInput, all: Stored
   // Candidates: same name across the practice.
   const sameName = all.filter((c) => c.nameKey === nk);
   // A match may cross into another clinician's record, so guard the isolation
-  // boundary: a bare NAME collision (no DOB on one side) must NOT link one
-  // clinician to a different clinician's client. We only reuse another clinician's
-  // record when identity is PROVEN by name + DOB; otherwise we reuse only a record
-  // the caller already sees, and fall back to creating a fresh record.
+  // boundary: a bare NAME collision must NOT link one clinician to a different
+  // clinician's client. We reuse another clinician's record only when identity is
+  // PROVEN — exact name+DOB, a SHARED EMAIL, or the SAME birthday in a different
+  // date format — otherwise we reuse only a record the caller already sees, and
+  // fall back to creating a fresh one.
   const linkMap = sameName.length ? await clinicianIdsFor(sameName.map((c) => c.id)) : new Map<string, string[]>();
   const callerLinked = (c: StoredClient) => (linkMap.get(c.id) ?? []).includes(clinicianId);
+
+  // Decode the same-name profiles once so email + birthday can be compared
+  // against stored data directly (not just via the exact-string blind index).
+  // This is what stops the duplicates: intake arrives with an email and a DOB,
+  // and an existing booking/hub record for the same person is reused instead of
+  // a second record being created — even if that record wasn't linked to this
+  // clinician yet, or stored the DOB in another format.
+  const sameNameP = sameName.map((c) => ({ c, p: decodeProfile(c.profileEnc) }));
+  const wantEmails = emailsOf(profile);
+  const wantDob = dobKey(dob);
+  const shareEmail = (p: ClientProfile) => { const es = emailsOf(p); return es.length > 0 && es.some((e) => wantEmails.includes(e)); };
+
   let match: StoredClient | undefined;
-  if (dob) {
-    match =
-      sameName.find((c) => c.identityKey === idk) ||                          // exact name+DOB — same person, safe to share
-      sameName.find((c) => c.identityKey === nk && callerLinked(c));          // upgrade the caller's OWN name-only stub with this DOB
-  } else {
-    match =
-      sameName.find((c) => c.identityKey === idk && callerLinked(c)) ||       // the caller's own name-only record
-      sameName.find((c) => callerLinked(c));                                  // any of this name the caller already sees
-  }
+  // Proven identity — safe to reconcile even across clinicians:
+  if (dob) match = sameName.find((c) => c.identityKey === idk);                              // exact name + DOB
+  if (!match && wantEmails.length) match = sameNameP.find((x) => shareEmail(x.p))?.c;        // same name + shared email
+  if (!match && wantDob) match = sameNameP.find((x) => dobKey(x.p.dob) === wantDob)?.c;      // same name + same birthday, any format
+  // Caller-scoped fallbacks — can't prove identity to another clinician's record:
+  if (!match && dob) match = sameName.find((c) => c.identityKey === nk && callerLinked(c));  // upgrade the caller's OWN name-only stub
+  if (!match && !dob) match = sameName.find((c) => c.identityKey === idk && callerLinked(c)) // the caller's own name-only record
+    || sameName.find((c) => callerLinked(c));                                               // any of this name the caller already sees
 
   if (match) {
     // Enrich: fill the usual insurer + any missing profile fields; upgrade a
@@ -403,6 +463,36 @@ export async function resolveClient(clinicianId: string, input: ClientInput): Pr
   return client.id;
 }
 
+/** True if this person is already a client in the practice's system (the client
+ *  hub): their NAME matches an existing record AND that record's email matches
+ *  the one given. Name is matched on the same key the hub uses for dedup (case-
+ *  and spacing-insensitive); email narrows it so two different people who share a
+ *  name aren't treated as the same client. Used to suppress AUTOMATIC intake
+ *  sends to established clients at booking — staff can still send intake by hand.
+ *  Without an email to confirm identity we can't be sure it's the same person, so
+ *  we return false (lean toward sending). The guardian's email counts too, for
+ *  minors billed through a parent. Must be evaluated BEFORE a booking creates or
+ *  links its own client record, or it would see the record it just made. */
+export async function clientInSystem(name: string, email?: string): Promise<boolean> {
+  const parts = name.trim().replace(/\s+/g, " ").split(" ");
+  const first = parts[0] ?? "";
+  const last = parts.length > 1 ? parts.slice(1).join(" ") : "";
+  const wantEmail = (email || "").trim().toLowerCase();
+  if ((!first && !last) || !wantEmail) return false;
+  const key = nameKeyOf(first, last);
+  try {
+    const all = await loadStoredClients();
+    return all.some((c) => {
+      if (c.nameKey !== key) return false;
+      const p = decodeProfile(c.profileEnc);
+      const emails = [p.email, p.guardian?.email].map((e) => (e || "").trim().toLowerCase()).filter(Boolean);
+      return emails.includes(wantEmail);
+    });
+  } catch {
+    return false; // store unreachable: fail open (don't block a genuine send)
+  }
+}
+
 /** Bulk add (from an import). Practice-level dedup: an existing person is reused
  *  (and linked to this clinician) rather than duplicated. */
 export async function addClients(
@@ -423,6 +513,204 @@ export async function addClients(
     else duplicates++;
   }
   return { added, linked, duplicates, ids };
+}
+
+// ---------------------------------------------------------------------------
+// Duplicate detection + merge (cleanup tool). Finds records that are the same
+// person (same name AND a shared email or the same birthday), and merges the
+// extras into one survivor without losing data.
+// ---------------------------------------------------------------------------
+
+export interface DuplicateRecord {
+  id: string; first: string; last: string;
+  dob?: string; email?: string; guardianEmail?: string; phone?: string; memberId?: string;
+  insurerId: string | null; createdAt: string; clinicianIds: string[];
+  docCount: number; noteCount: number; isSample: boolean;
+}
+export interface DuplicateGroup {
+  key: string; records: DuplicateRecord[];
+  confidence: "likely" | "possible"; // "likely" = a hard identity match; "possible" = name-only, verify
+  reason: string;                     // why these were grouped, for the biller
+}
+
+/** Name tokens, lower-cased, punctuation (spaces/hyphens/apostrophes/commas)
+ *  split out and de-duplicated, sorted — so word order, hyphenation and case
+ *  don't matter. "Henry Moncrieffe", "HENRY-Moncrieffe" and "Moncrieffe, Henry"
+ *  all yield the same tokens. */
+function nameTokens(first: string, last: string): string[] {
+  return [...new Set(`${first} ${last}`.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean))].sort();
+}
+/** Levenshtein distance, short-circuited once it exceeds `max` (we only care
+ *  about tiny typo distances). */
+function editDistance(a: string, b: string, max: number): number {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i]; let best = i;
+    for (let j = 1; j <= b.length; j++) {
+      const v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      cur[j] = v; if (v < best) best = v;
+    }
+    if (best > max) return max + 1;
+    prev = cur;
+  }
+  return prev[b.length];
+}
+/** Do two names look like the same person? Three safe cases:
+ *   1. identical token sets (word order / hyphen / case already normalised),
+ *   2. one set fully contained in the other — a dropped or added surname
+ *      ("Brown" vs "Chambers Brown"), min two tokens so a lone first name can't
+ *      swallow everyone,
+ *   3. every token matches except ONE on each side, and that odd pair is a tiny
+ *      typo in a reasonably long token ("Markita"/"Martika", "Shaneka"/"Sheneka").
+ *  The length floor on case 3 is what keeps siblings/twins apart: short different
+ *  first names like "Jon"/"Jane" never pass. */
+function nameSimilar(ta: string[], tb: string[], ja: string, jb: string): boolean {
+  if (ja === jb) return true;
+  const sa = new Set(ta), sb = new Set(tb);
+  const subset = (s: Set<string>, t: Set<string>) => s.size >= 2 && [...s].every((x) => t.has(x));
+  if (subset(sa, sb) || subset(sb, sa)) return true;
+  if (ta.length !== tb.length) return false;
+  const onlyA = ta.filter((x) => !sb.has(x)), onlyB = tb.filter((x) => !sa.has(x));
+  if (onlyA.length !== 1 || onlyB.length !== 1) return false;         // more than one token differs
+  const [x, y] = [onlyA[0], onlyB[0]], maxLen = Math.max(x.length, y.length);
+  const d = editDistance(x, y, 2);
+  return maxLen >= 5 && d <= 2 && d <= Math.ceil(maxLen * 0.34);      // a typo in a long-ish name only
+}
+
+/** Groups of client records that look like the SAME person. Candidates are
+ *  joined when their NAMES match closely (spacing/hyphen/case/word-order
+ *  forgiven, plus a dropped surname or a small typo), OR when a shared email or
+ *  insurance member ID lines up with the same birthday. Each group is tagged
+ *  "likely" (a hard identity match — same birthday, member ID, email or
+ *  identical name) or "possible" (a near-name match to eyeball). Read-only. */
+export async function findDuplicateGroups(): Promise<DuplicateGroup[]> {
+  const all = await loadStoredClients();
+  const rows = all.map((c) => ({ c, p: decodeProfile(c.profileEnc), nm: decodeName(c.nameEnc) }));
+  const linkMap = await clinicianIdsFor(all.map((c) => c.id));
+  const n = rows.length;
+  const sig = rows.map((r) => {
+    const tokens = nameTokens(r.nm.first, r.nm.last);
+    return { tokens, joined: tokens.join(" "), emails: emailsOf(r.p), dob: dobKey(r.p.dob), member: (r.p.insurance?.memberId || "").trim() };
+  });
+
+  const parent = rows.map((_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+    const a = sig[i], b = sig[j];
+    const sharedEmail = a.emails.length > 0 && b.emails.length > 0 && a.emails.some((e) => b.emails.includes(e));
+    const sameDob = !!a.dob && a.dob === b.dob;
+    const sameMember = !!a.member && a.member === b.member;
+    // Two recorded birthdays that DISAGREE are proof it's not one person (e.g.
+    // "Cayla Ebanks" 2008 vs "Kayla Ebanks" 1997) — veto a name-only match.
+    const dobConflict = !!a.dob && !!b.dob && a.dob !== b.dob;
+    // Name match on its own, OR a hard identifier (email/member) confirmed by the
+    // same birthday (the birthday rules out siblings on a shared policy/email).
+    if ((!dobConflict && nameSimilar(a.tokens, b.tokens, a.joined, b.joined)) || ((sharedEmail || sameMember) && sameDob)) {
+      parent[find(i)] = find(j);
+    }
+  }
+
+  const clusters = new Map<number, number[]>();
+  for (let i = 0; i < n; i++) { const root = find(i); const list = clusters.get(root) ?? []; list.push(i); clusters.set(root, list); }
+
+  const groups: DuplicateGroup[] = [];
+  for (const list of clusters.values()) {
+    if (list.length < 2) continue;
+    // Strongest shared signal across the group, for confidence + the biller's note.
+    let hasMember = false, hasDob = false, hasEmail = false, hasIdentical = false;
+    for (let x = 0; x < list.length; x++) for (let y = x + 1; y < list.length; y++) {
+      const a = sig[list[x]], b = sig[list[y]];
+      if (a.member && a.member === b.member) hasMember = true;
+      if (a.dob && a.dob === b.dob) hasDob = true;
+      if (a.emails.length && b.emails.length && a.emails.some((e) => b.emails.includes(e))) hasEmail = true;
+      if (a.joined === b.joined) hasIdentical = true;
+    }
+    const likely = hasMember || hasDob || hasEmail;
+    const reason = hasMember ? "Same insurance member ID"
+      : hasDob ? "Same date of birth"
+      : hasEmail ? "Shared email"
+      : hasIdentical ? "Identical name"
+      : "Similar name — please verify";
+    const records: DuplicateRecord[] = list.map((i) => {
+      const { c, p, nm } = rows[i];
+      return {
+        id: c.id, first: nm.first, last: nm.last,
+        dob: p.dob, email: p.email, guardianEmail: p.guardian?.email, phone: p.phone, memberId: p.insurance?.memberId,
+        insurerId: c.insurerId, createdAt: c.createdAt, clinicianIds: linkMap.get(c.id) ?? [],
+        docCount: p.documents?.length ?? 0, noteCount: p.notes?.length ?? 0, isSample: !!p.sample,
+      };
+    });
+    groups.push({ key: records.map((r) => r.id).sort().join("-"), records, confidence: likely ? "likely" : "possible", reason });
+  }
+  // Likely matches first, then by name.
+  groups.sort((a, b) => (a.confidence === b.confidence ? (a.records[0]?.last || "").localeCompare(b.records[0]?.last || "") : a.confidence === "likely" ? -1 : 1));
+  return groups;
+}
+
+const byId = <T extends { id: string }>(xs: T[]): T[] => {
+  const seen = new Set<string>(); const out: T[] = [];
+  for (const x of xs) { if (x.id && seen.has(x.id)) continue; if (x.id) seen.add(x.id); out.push(x); }
+  return out;
+};
+
+/** Combine two client profiles for a merge: the survivor's own values win, the
+ *  duplicate fills any gaps, and the list fields (notes, documents, diagnoses,
+ *  sent emails, deductible draws) are UNIONED so nothing is dropped. */
+function combineProfiles(a: ClientProfile, b: ClientProfile): ClientProfile {
+  const keep = <T>(x: T | undefined, y: T | undefined) => (x !== undefined && x !== null && x !== "" ? x : y);
+  const obj = <T extends object>(x: T | undefined, y: T | undefined) => (x || y ? { ...(y as object), ...(x as object) } as T : undefined);
+  const out: ClientProfile = { ...b, ...a };
+  out.dob = keep(a.dob, b.dob); out.sex = keep(a.sex, b.sex);
+  out.phone = keep(a.phone, b.phone); out.email = keep(a.email, b.email);
+  out.address = obj(a.address, b.address);
+  out.insurance = obj(a.insurance, b.insurance);
+  out.guardian = obj(a.guardian, b.guardian);
+  out.deductible = keep(a.deductible, b.deductible);
+  out.benefit = keep(a.benefit, b.benefit);
+  out.referral = keep(a.referral, b.referral);
+  const dx = [...new Set([...(a.diagnosis ?? []), ...(b.diagnosis ?? [])])];
+  if (dx.length) out.diagnosis = dx; else delete out.diagnosis;
+  const dlog = [...(a.diagnosisLog ?? []), ...(b.diagnosisLog ?? [])];
+  if (dlog.length) out.diagnosisLog = dlog; else delete out.diagnosisLog;
+  const docs = byId([...(a.documents ?? []), ...(b.documents ?? [])]);
+  if (docs.length) out.documents = docs; else delete out.documents;
+  const notes = byId([...(a.notes ?? []), ...(b.notes ?? [])]).sort((x, y) => x.addedAt.localeCompare(y.addedAt));
+  if (notes.length) out.notes = notes; else delete out.notes;
+  const applied = [...(a.deductibleApplied ?? []), ...(b.deductibleApplied ?? [])];
+  if (applied.length) out.deductibleApplied = applied; else delete out.deductibleApplied;
+  const sent = byId([...(a.sentEmails ?? []), ...(b.sentEmails ?? [])]);
+  if (sent.length) out.sentEmails = sent; else delete out.sentEmails;
+  // The merged record is a real client unless EVERY part was a demo sample.
+  if (a.sample && b.sample) out.sample = true; else delete out.sample;
+  return out;
+}
+
+/** Client-table half of a merge: union the duplicates' profiles into the
+ *  survivor, move their clinician links over, then delete the duplicate rows.
+ *  Session/document/appointment reassignment is done by the caller
+ *  (lib/clientMerge) BEFORE this runs, while the duplicate ids still exist. */
+export async function mergeClientRecords(survivorId: string, duplicateIds: string[]): Promise<{ merged: string[] }> {
+  const all = await loadStoredClients();
+  const survivor = all.find((c) => c.id === survivorId);
+  if (!survivor) throw new Error("Survivor record not found.");
+  const dups = [...new Set(duplicateIds)].filter((id) => id && id !== survivorId)
+    .map((id) => all.find((c) => c.id === id)).filter((c): c is StoredClient => !!c);
+  if (!dups.length) return { merged: [] };
+
+  let profile = decodeProfile(survivor.profileEnc);
+  let insurerId = survivor.insurerId;
+  const linkMap = await clinicianIdsFor([survivorId, ...dups.map((d) => d.id)]);
+  for (const d of dups) {
+    profile = combineProfiles(profile, decodeProfile(d.profileEnc));
+    if (!insurerId) insurerId = d.insurerId;
+    for (const clin of linkMap.get(d.id) ?? []) await insertLink(survivorId, clin);
+  }
+  const sname = decodeName(survivor.nameEnc);
+  const identityKey = profile.dob ? identityKeyOf(sname.first, sname.last, profile.dob) : survivor.identityKey;
+  await saveClientFields(survivorId, insurerId, identityKey, encodeProfile(profile));
+  for (const d of dups) await deleteClient(d.id);
+  return { merged: dups.map((d) => d.id) };
 }
 
 /** Remove a client record and its clinician links (used to clear demo data). */
@@ -594,13 +882,22 @@ export async function recordSentEmail(id: string, entry: Omit<SentEmail, "id" | 
 }
 
 /** Edit a client's usual insurer + profile (biller/clinician editing a record). */
-export async function updateClient(id: string, insurerId: string | null, profile: ClientProfile): Promise<Client | null> {
+export async function updateClient(id: string, insurerId: string | null, profile: ClientProfile, name?: { first: string; last: string }): Promise<Client | null> {
   const all = await loadStoredClients();
   const c = all.find((x) => x.id === id);
   if (!c) return null;
-  const { first, last } = decodeName(c.nameEnc);
+  const cur = decodeName(c.nameEnc);
+  // A rename supplies a new name; otherwise keep the stored one. The identity key
+  // (name + DOB) and name key are always recomputed from whichever name applies.
+  const first = name ? name.first : cur.first;
+  const last = name ? name.last : cur.last;
   const identityKey = identityKeyOf(first, last, profile.dob?.trim() || undefined);
   const profileEnc = encodeProfile(profile);
-  await saveClientFields(id, insurerId, identityKey, profileEnc);
+  if (name && (name.first !== cur.first || name.last !== cur.last)) {
+    const nameEnc = encrypt(JSON.stringify({ first, last }));
+    await saveClientNameFields(id, nameEnc, nameKeyOf(first, last), insurerId, identityKey, profileEnc);
+  } else {
+    await saveClientFields(id, insurerId, identityKey, profileEnc);
+  }
   return getClient(id);
 }

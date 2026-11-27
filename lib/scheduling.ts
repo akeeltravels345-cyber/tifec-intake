@@ -476,6 +476,105 @@ export async function getAppointment(id: string): Promise<Appointment | null> {
   return readJson<Appointment[]>(APPT_FILE, []).find((a) => a.id === id) ?? null;
 }
 
+// Has this person been booked before? True when there's another non-cancelled
+// appointment for the same person, created earlier than the one in hand. Matched
+// by client-hub id, else email, else name (so a returning client who books with
+// a different email than we have on file is still recognised). Used to decide
+// "established client -> no automatic intake": intake belongs on the FIRST
+// appointment only, not on every repeat booking.
+export async function hasEarlierAppointment(
+  person: { clientId?: string | null; email?: string; name?: string },
+  before?: { id?: string; createdAt?: string },
+): Promise<boolean> {
+  const norm = (s?: string) => (s || "").toLowerCase().replace(/\s+/g, " ").trim();
+  const email = norm(person.email), name = norm(person.name);
+  if (!person.clientId && !email && !name) return false;
+  let all: Appointment[];
+  try { all = await listAppointments({}); } catch { return false; }
+  const cutoff = before?.createdAt || "";
+  return all.some((a) => {
+    if (a.kind !== "appointment" || a.status === "cancelled") return false;
+    if (before?.id && a.id === before.id) return false;
+    const match = (person.clientId && a.clientId === person.clientId) || (email && norm(a.clientEmail) === email) || (name && norm(a.clientName) === name);
+    if (!match) return false;
+    // When we know the appointment in hand, only count genuinely earlier ones, so
+    // a later session booked in the same batch doesn't mark the booker returning
+    // off their own booking.
+    return cutoff ? (a.createdAt || "") < cutoff : true;
+  });
+}
+
+// Find the booking a couples intake belongs to (both carry the same couple_id).
+// Used to learn who booked, so the partner's screening can skip them.
+export async function getAppointmentByCoupleId(coupleId: string): Promise<Appointment | null> {
+  if (!coupleId) return null;
+  if (usePostgres) {
+    const sql = await pg();
+    const res = (await sql`SELECT * FROM scheduling_appointments WHERE couple_id = ${coupleId} ORDER BY created_at ASC LIMIT 1`) as Record<string, unknown>[];
+    return res[0] ? rowToAppt(res[0]) : null;
+  }
+  return readJson<Appointment[]>(APPT_FILE, []).find((a) => a.coupleId === coupleId) ?? null;
+}
+
+/** Repoint every appointment from one client record to another (client-merge
+ *  tool). Returns how many appointments moved. */
+export async function reassignAppointmentsClient(fromClientId: string, toClientId: string): Promise<number> {
+  if (!fromClientId || !toClientId || fromClientId === toClientId) return 0;
+  if (usePostgres) {
+    const sql = await pg();
+    const rows = (await sql`UPDATE scheduling_appointments SET client_id = ${toClientId} WHERE client_id = ${fromClientId} RETURNING id`) as { id: string }[];
+    return rows.length;
+  }
+  const all = readJson<Appointment[]>(APPT_FILE, []);
+  let n = 0;
+  for (const a of all) if (a.clientId === fromClientId) { a.clientId = toClientId; n++; }
+  if (n) writeJson(APPT_FILE, all);
+  return n;
+}
+
+// Derived context the redesign shows on an appointment: whether the client
+// attended (from status), where this sits in a recurring series ("6 of 12"), and
+// when the client was last seen. All derived — no new columns. Best-effort.
+export interface AppointmentContext {
+  attended: boolean | null;   // status "seen" -> true, "no_show" -> false, else null
+  seriesIndex: number | null; // 1-based position within its series
+  seriesTotal: number | null; // total live sessions in the series
+  lastSeen: string | null;    // ISO start of the client's previous completed (seen) session
+}
+
+export function attendedFromStatus(status: AppointmentStatus): boolean | null {
+  return status === "seen" ? true : status === "no_show" ? false : null;
+}
+
+export async function appointmentContext(appt: Appointment): Promise<AppointmentContext> {
+  const ctx: AppointmentContext = { attended: attendedFromStatus(appt.status), seriesIndex: null, seriesTotal: null, lastSeen: null };
+  if (appt.kind === "block") return ctx;
+  try {
+    const from = new Date(Date.now() - 730 * 86400e3).toISOString(); // 2 years back
+    const to = new Date(Date.now() + 365 * 86400e3).toISOString();   // 1 year forward
+    const all = await listAppointments({ from, to, clinicianId: appt.clinicianId });
+    if (appt.seriesId) {
+      const series = all
+        .filter((a) => a.seriesId === appt.seriesId && a.kind === "appointment" && a.status !== "cancelled")
+        .sort((a, b) => a.startAt.localeCompare(b.startAt));
+      if (series.length > 1) {
+        ctx.seriesTotal = series.length;
+        const i = series.findIndex((a) => a.id === appt.id);
+        ctx.seriesIndex = i >= 0 ? i + 1 : null;
+      }
+    }
+    const nm = appt.clientName.trim().toLowerCase(), em = appt.clientEmail.trim().toLowerCase();
+    const sameClient = (a: Appointment) => appt.clientId
+      ? a.clientId === appt.clientId
+      : (!!nm && a.clientName.trim().toLowerCase() === nm && !!em && a.clientEmail.trim().toLowerCase() === em);
+    const prior = all
+      .filter((a) => a.id !== appt.id && a.kind === "appointment" && a.status === "seen" && a.startAt < appt.startAt && sameClient(a))
+      .sort((a, b) => b.startAt.localeCompare(a.startAt));
+    ctx.lastSeen = prior[0]?.startAt ?? null;
+  } catch { /* best-effort: derived context is optional */ }
+  return ctx;
+}
+
 type ApptInput = Partial<Omit<Appointment, "id" | "createdAt" | "updatedAt">>;
 
 function normalizeAppt(input: ApptInput, base?: Appointment): Appointment {
@@ -567,6 +666,18 @@ export async function createAppointment(input: ApptInput): Promise<Appointment> 
   return row;
 }
 
+// Idempotent upsert keyed by a caller-supplied stable id (e.g. "acuity-<id>"),
+// so re-running an external import updates rather than duplicates. Unlike
+// createAppointment it does NOT generate a random id, send email, or create any
+// video link — it only writes the appointment row.
+export async function importAppointment(stableId: string, input: ApptInput): Promise<{ appt: Appointment; created: boolean }> {
+  const existing = await getAppointment(stableId);
+  const row = normalizeAppt(input, existing ?? undefined);
+  row.id = stableId; // force the stable id (normalizeAppt would randomise a new one)
+  await persistAppt(row, !existing);
+  return { appt: row, created: !existing };
+}
+
 export async function updateAppointment(id: string, input: ApptInput): Promise<Appointment | null> {
   const base = await getAppointment(id);
   if (!base) return null;
@@ -582,6 +693,27 @@ export async function deleteAppointment(id: string): Promise<void> {
   } else {
     writeJson(APPT_FILE, readJson<Appointment[]>(APPT_FILE, []).filter((a) => a.id !== id));
   }
+}
+
+/** Un-link any appointment that pointed at a billing session that's being
+ *  deleted, so the calendar stops showing it as "logged" and the clinician can
+ *  log it again. The visit's status (e.g. "seen") is left as-is — only the
+ *  billing link is cleared. Returns the ids that were cleared. */
+export async function clearBillingSessionLink(sessionId: string): Promise<string[]> {
+  if (!sessionId) return [];
+  if (usePostgres) {
+    const sql = await pg();
+    const res = (await sql`UPDATE scheduling_appointments SET billing_session_id=NULL, updated_at=${now()}
+      WHERE billing_session_id=${sessionId} RETURNING id`) as { id: string }[];
+    return res.map((r) => r.id);
+  }
+  const all = readJson<Appointment[]>(APPT_FILE, []);
+  const cleared: string[] = [];
+  for (const a of all) {
+    if (a.billingSessionId === sessionId) { a.billingSessionId = null; a.updatedAt = now(); cleared.push(a.id); }
+  }
+  if (cleared.length) writeJson(APPT_FILE, all);
+  return cleared;
 }
 
 /** True if this clinician already has a non-cancelled appointment or block
@@ -613,6 +745,29 @@ export async function createRecurring(input: ApptInput, everyDays: number, count
     created.push(await createAppointment({ ...input, seriesId, startAt, endAt }));
   }
   return { created, skipped };
+}
+
+/** Block off whole days across a date range (e.g. a vacation). Creates one
+ *  full-day block (Cayman 00:00–23:59) per day from `fromDate` to `toDate`
+ *  inclusive, all sharing a seriesId so "remove this and all later" clears the
+ *  whole stretch. Unlike createRecurring it does NOT skip days that already have
+ *  appointments — the day is blocked regardless (it just stops NEW bookings).
+ *  Capped at ~6 months to guard against a runaway range. */
+export async function createDayBlocks(input: ApptInput, fromDate: string, toDate: string): Promise<{ created: Appointment[]; days: number; truncated: boolean }> {
+  const seriesId = randomId();
+  const MAX = 184; // ~6 months
+  const from = fromDate.slice(0, 10), to = toDate.slice(0, 10);
+  const created: Appointment[] = [];
+  let d = from, n = 0;
+  while (d <= to && n < MAX) {
+    created.push(await createAppointment({
+      ...input, kind: "block", seriesId,
+      startAt: utcAtCayMidnightStr(d),         // d 00:00 Cayman
+      endAt: utcFromCayMinutes(d, 24 * 60 - 1), // d 23:59 Cayman — blocks the whole day
+    }));
+    d = addDaysStr(d, 1); n++;
+  }
+  return { created, days: n, truncated: d <= to };
 }
 
 /** Delete this occurrence and every later one in the same series. Guarded so a
@@ -765,6 +920,8 @@ export interface SchedulingStats {
   clientBookings: number; staffBookings: number;
   popularTypes: { typeId: string | null; name: string; color: string; count: number }[];
   byClinician: { clinicianId: string; count: number }[];
+  bySource: { source: string; count: number }[];   // new clients' self-reported "how did you hear about us?"
+  byChannel: { channel: string; count: number }[];  // auto-captured booking channel (utm / referrer / link tag)
   byWeekday: number[]; // Mon..Sun
   bookedMinutes: number; // clinician time held by non-cancelled appointments this month
   bookedValue: number;   // sum of fees for non-cancelled appointments this month (scheduled, not collected)
@@ -816,6 +973,20 @@ export async function schedulingStats(year: number, month: number, clinicianId?:
   for (const a of inMonth) clinCount.set(a.clinicianId, (clinCount.get(a.clinicianId) || 0) + 1);
   const byClinician = [...clinCount.entries()].map(([clinicianId, count]) => ({ clinicianId, count })).sort((a, b) => b.count - a.count);
 
+  // Marketing attribution, from the reserved _mkt_* booking answers: the new
+  // client's self-reported "how did you hear about us?" and the auto-captured
+  // channel (utm / referring site / link tag). Only non-cancelled bookings count.
+  const mktVal = (a: Appointment, id: string) => (a.answers.find((x) => x.questionId === id)?.value || "").trim();
+  const sourceCount = new Map<string, number>();
+  const channelCount = new Map<string, number>();
+  for (const a of inMonth) {
+    if (a.status === "cancelled") continue;
+    const src = mktVal(a, "_mkt_source"); if (src) sourceCount.set(src, (sourceCount.get(src) || 0) + 1);
+    const ch = mktVal(a, "_mkt_ref"); if (ch) channelCount.set(ch, (channelCount.get(ch) || 0) + 1);
+  }
+  const bySource = [...sourceCount.entries()].map(([source, count]) => ({ source, count })).sort((a, b) => b.count - a.count);
+  const byChannel = [...channelCount.entries()].map(([channel, count]) => ({ channel, count })).sort((a, b) => b.count - a.count);
+
   const byWeekday = [0, 0, 0, 0, 0, 0, 0];
   for (const a of inMonth) byWeekday[cayWeekdayMon(a.startAt)]++;
 
@@ -833,7 +1004,7 @@ export async function schedulingStats(year: number, month: number, clinicianId?:
     total, upcoming, seen, noShow, cancelled,
     noShowRate: pct(noShow, nonCancelled), cancelRate: pct(cancelled, total),
     newClients, returningClients: totalClients - newClients, totalClients,
-    clientBookings, staffBookings, popularTypes, byClinician, byWeekday,
+    clientBookings, staffBookings, popularTypes, byClinician, bySource, byChannel, byWeekday,
     bookedMinutes, bookedValue, seenValue,
   };
 }

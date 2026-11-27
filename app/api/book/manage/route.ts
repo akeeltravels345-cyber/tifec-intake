@@ -14,7 +14,7 @@ const firstNameOf = (full: string) => full.trim().split(/\s+/)[0] || undefined;
 const organizerEmail = () => process.env.SMTP_FROM || process.env.SMTP_USER || undefined;
 
 // Confirm a cancellation to the client + remove it from their calendar.
-async function sendCancelEmail(a: { to: string; clientName: string; serviceName: string; clinicianName: string; whenText: string; id: string; startAt: string; endAt: string }): Promise<void> {
+async function sendCancelEmail(a: { to: string; clientName: string; serviceName: string; clinicianName: string; clinicianEmail?: string; whenText: string; id: string; startAt: string; endAt: string }): Promise<void> {
   if (!a.to) return;
   const ics = appointmentInvite({
     id: a.id, startAt: a.startAt, endAt: a.endAt, serviceName: a.serviceName, clinicianName: a.clinicianName,
@@ -30,6 +30,7 @@ async function sendCancelEmail(a: { to: string; clientName: string; serviceName:
         { label: "Was", value: a.whenText },
       ],
       outro: "If this was a mistake, or you'd like to rebook, just visit our booking page or reply to this email and we'll be glad to help.",
+      replyTo: a.clinicianEmail ? { name: a.clinicianName, email: a.clinicianEmail } : undefined,
     }, { content: ics, method: "CANCEL", filename: "appointment.ics" });
   } catch { /* never block the change on email */ }
 }
@@ -42,6 +43,7 @@ async function summarize(id: string) {
   return {
     id: a.id, service: type?.name || "Appointment", typeId: a.typeId, durationMin: type?.durationMin || Math.round((Date.parse(a.endAt) - Date.parse(a.startAt)) / 60000),
     clinicianId: a.clinicianId, clinicianName: getClinician(a.clinicianId)?.name || "", clientName: a.clientName,
+    clientEmail: a.clientEmail, phone: (a.notes.match(/Phone:\s*([^·]+)/i)?.[1] || "").trim(),
     startAt: a.startAt, endAt: a.endAt, mode: a.mode, status: a.status,
   };
 }
@@ -84,7 +86,8 @@ export async function POST(req: Request) {
     const type = (await listAppointmentTypes()).find((t) => t.id === a.typeId);
     await sendCancelEmail({
       to: a.clientEmail, clientName: a.clientName, serviceName: type?.name || "Appointment",
-      clinicianName: getClinician(a.clinicianId)?.name || "your clinician", whenText: caymanWhen(a.startAt),
+      clinicianName: getClinician(a.clinicianId)?.name || "your clinician", clinicianEmail: getClinician(a.clinicianId)?.email,
+      whenText: caymanWhen(a.startAt),
       id: a.id, startAt: a.startAt, endAt: a.endAt,
     });
     // Offer the freed slot to any matching waitlisted clients (first to claim wins).
@@ -115,10 +118,25 @@ export async function POST(req: Request) {
       });
       await notifyClientReschedule({
         to: a.clientEmail, clientName: a.clientName, serviceName: type?.name || "Appointment",
-        clinicianName: getClinician(a.clinicianId)?.name || "your clinician",
+        clinicianName: getClinician(a.clinicianId)?.name || "your clinician", clinicianEmail: getClinician(a.clinicianId)?.email,
         id: a.id, startAt, endAt, location: loc,
       });
     }
+    return NextResponse.json({ ok: true, appointment: await summarize(id) });
+  }
+
+  if (action === "edit") {
+    // Let a client fix their own details (e.g. a misspelt name or email). This
+    // only touches the appointment; it never changes the time or status.
+    const name = String(body.clientName ?? a.clientName).trim().slice(0, 120);
+    const email = String(body.clientEmail ?? a.clientEmail).trim().slice(0, 160);
+    const phone = String(body.phone ?? "").trim().slice(0, 40);
+    if (!name) return NextResponse.json({ error: "Please enter your name." }, { status: 400 });
+    if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return NextResponse.json({ error: "That email doesn't look right." }, { status: 400 });
+    // Rebuild the notes, replacing the "Phone:" segment and keeping any others.
+    const segs = (a.notes || "").split(" · ").filter((s) => s && !/^Phone:/i.test(s.trim()));
+    const notes = [phone ? `Phone: ${phone}` : "", ...segs].filter(Boolean).join(" · ");
+    await updateAppointment(id, { clientName: name, clientEmail: email, notes } as never);
     return NextResponse.json({ ok: true, appointment: await summarize(id) });
   }
 

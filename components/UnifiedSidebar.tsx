@@ -56,7 +56,7 @@ function useGlowBudget(key: string): boolean {
 export default function UnifiedSidebar({ data, isDev = false }: { data: SidebarData; isDev?: boolean }) {
   const path = usePathname();
   const tab = useSearchParams().get("tab");
-  const { role, hasBilling, isAdmin, canSchedule, meId, name, avatar, hasOwnClients, queueCount, needReview, teamUnread, openTickets, importPending, noteCount, notesEnabled, canSwitchViews, viewingAsRole, viewingAsName, switchTargets } = data;
+  const { role, hasBilling, isAdmin, canSchedule, schedulingApp, meId, name, avatar, hasOwnClients, queueCount, needReview, teamUnread, openTickets, importPending, noteCount, notesEnabled, canSwitchViews, viewingAsRole, viewingAsName, switchTargets } = data;
   const navGlow = useGlowBudget("copaynav");
   const notesGlow = useGlowBudget("notesnew");
   const handbookGlow = useGlowBudget("handbooknew");
@@ -75,7 +75,7 @@ export default function UnifiedSidebar({ data, isDev = false }: { data: SidebarD
   // Items every role shares, identical for all — defined once and reused so each
   // admin "view" can be a faithful, complete replica of that role's real menu.
   const uToday: Item = { href: "/today", label: "Today", icon: IcToday, match: (p) => p === "/today" };
-  const uSchedule: Item = { href: "/schedule", label: "Schedule", icon: IcToday, match: (p) => p === "/schedule", beta: true };
+  const uSchedule: Item = { href: "/schedule", label: "Schedule", icon: IcToday, match: (p) => p.startsWith("/schedule") || p.startsWith("/scheduling"), highlight: schedGlow };
   const uDash: Item = { href: "/dashboard", label: "Dashboard", icon: IcDoc, badge: needReview, match: (p) => p === "/dashboard" && tab !== "forms" };
   const uForms: Item = { href: "/dashboard?tab=forms", label: "Forms", icon: IcForms, match: (p) => p === "/dashboard" && tab === "forms" };
   const uNotices: Item = { href: "/team/notices", label: "Notice board", icon: IcBoard, match: (p) => p.startsWith("/team/notices") };
@@ -84,15 +84,23 @@ export default function UnifiedSidebar({ data, isDev = false }: { data: SidebarD
   // The reference handbook. One route, but /billing/guide renders the guide that
   // matches the signed-in role, so every menu can link to the same place.
   const uHandbook: Item = { href: "/billing/guide", label: "Handbook", icon: IcDoc, match: (p) => p.startsWith("/billing/guide"), highlight: handbookGlow };
+  // Merge duplicate client records — a back-office cleanup for the biller/owner.
+  const uDuplicates: Item = { href: "/billing/duplicates", label: "Duplicates", icon: IcClin, match: (p) => p.startsWith("/billing/duplicates") };
   // HIPAA compliance tracker — an in-app board (owner + admin). First item in the
   // Team group so it's easy to find.
   const uHipaa: Item = { href: "/team/hipaa", label: "HIPAA", icon: IcKey, match: (p) => p.startsWith("/team/hipaa"), highlight: hipaaGlow };
-  // The full scheduling calendar. Now open to the owner (see app/scheduling/layout.tsx),
-  // highlighted as new for their first few sessions.
-  const uScheduling: Item = { href: "/scheduling/calendar", label: "Scheduling", icon: IcToday, match: (p) => p.startsWith("/scheduling"), highlight: schedGlow };
-
   let groups: Group[];
-  if (isAdmin && hasBilling) {
+  if (schedulingApp) {
+    // Standalone Scheduling app: scheduling-only navigation, nothing from
+    // billing / intake / team. The calendar's own "More" menu carries the rest
+    // (connections, services, stats) for managers.
+    groups = [
+      { label: "", items: [
+        uSchedule,
+        { href: "/schedule/hours", label: "Availability", icon: IcSetup, match: (p) => p.startsWith("/schedule/hours") },
+      ] },
+    ];
+  } else if (isAdmin && hasBilling) {
     // The admin's own menu is intentionally lean: just their admin tools + team.
     // Billing / intake / clinician screens are reached by "viewing as" that role
     // via the switcher at the top of the sidebar — no duplicated menus here.
@@ -102,18 +110,15 @@ export default function UnifiedSidebar({ data, isDev = false }: { data: SidebarD
       { label: "Admin", items: [
         { href: "/billing/config", label: "Setup", icon: IcSetup, match: (p) => p.startsWith("/billing/config") },
         { href: "/billing/worklist", label: "Worklist", icon: IcWork, match: (p) => p.startsWith("/billing/worklist") },
-        // Scheduling is admin-only while it is being built — not shown to the
-        // owner or anyone else until it's ready.
-        { href: "/scheduling/calendar", label: "Scheduling", icon: IcToday, match: (p) => p.startsWith("/scheduling") },
+        { href: "/schedule", label: "Scheduling", icon: IcToday, match: (p) => p.startsWith("/schedule") || p.startsWith("/scheduling") },
         { href: "/admin", label: "Logins & oversight", icon: IcKey, match: (p) => p === "/admin" },
         uHandbook,
       ] },
     ];
   } else {
     groups = [
-      // The owner gets the full Scheduling calendar and no longer needs the old
-      // beta agenda; others who have the agenda keep it until Scheduling reaches them.
-      { label: "", items: [uToday, ...(canSchedule && !owner ? [uSchedule] : []), ...(owner ? [uScheduling] : [])] },
+      // One scheduling home for everyone who has it: the /schedule agenda.
+      { label: "", items: [uToday, ...(canSchedule || owner ? [uSchedule] : [])] },
       { label: "Intake", items: [uDash, uForms] },
     ];
     if (hasBilling) {
@@ -124,6 +129,7 @@ export default function UnifiedSidebar({ data, isDev = false }: { data: SidebarD
             { href: "/billing/payments", label: "Billing queue", icon: IcQueue, badge: queueCount, match: (p) => p.startsWith("/billing/payments") },
             { href: "/billing/balances", label: "Owed by clients", icon: IcOwed, match: (p) => p.startsWith("/billing/balances"), glow: "copaynav" },
             { href: "/billing/clients", label: "Clients", icon: IcUser, match: (p) => p.startsWith("/billing/clients") },
+            uDuplicates,
             ...(showNotes ? [notesLink] : []),
             uHandbook,
           ]
@@ -134,6 +140,7 @@ export default function UnifiedSidebar({ data, isDev = false }: { data: SidebarD
               { href: "/billing/clinicians", label: "By clinician", icon: IcClin, match: (p) => p === "/billing/clinicians" || p.startsWith("/billing/clinician/") },
               { href: "/billing/balances", label: "Owed by clients", icon: IcOwed, match: (p) => p.startsWith("/billing/balances"), glow: "copaynav" },
               { href: "/billing/clients", label: "Clients", icon: IcUser, match: (p) => p.startsWith("/billing/clients") },
+              uDuplicates,
               // A biller who is also a practicum clinician (e.g. Nick) sees notes
               // for their own caseload; a pure biller has no linked clients, so
               // showNotes is false and this link is hidden.
@@ -202,9 +209,9 @@ export default function UnifiedSidebar({ data, isDev = false }: { data: SidebarD
     <>
       <aside className="bo-side">
         <div className="bo-brandrow">
-          <Link href="/today" className="bo-brand">
+          <Link href={schedulingApp ? "/schedule" : "/today"} className="bo-brand">
             <img className="bo-logo" src="/tifec-mark.png" alt="Demo Practice" />
-            <div><div className="bo-bt">Demo Practice</div><div className="bo-bs">Practice management</div></div>
+            <div><div className="bo-bt">Demo Practice</div><div className="bo-bs">{schedulingApp ? "Schedule" : "Practice management"}</div></div>
           </Link>
           <NotificationBell initialUnread={noteCount} unreadMessages={teamUnread} />
         </div>

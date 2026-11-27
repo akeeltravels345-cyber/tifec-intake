@@ -14,12 +14,20 @@ export interface ClinRow {
   id: string; name: string; role: string; appts: number;
   collected: number; owed: number; payout: number;
   revenueGenerated: number; billed: number; outstandingThisMonth: number; copay: number; uncollectedCopay: number; waivedCopay: number;
+  /** The admin's row (Akeel): payout is his fixed monthly services fee and the row
+   *  links to his services invoice rather than a clinical-detail page. */
+  servicesInvoice?: boolean;
+  /** The biller's row (Nick): payout is his commission and the row links to his
+   *  payout statement rather than a clinical-detail page. */
+  billerStatement?: boolean;
 }
 export interface OverviewData {
   year: number; month: number; monthName: string; prevMonthName: string;
   earned: number; earnedCollected: number; earnedOwed: number; earnedDelta: number | null;
   cashTotal: number; cashCopays: number; cashInsurance: number; cashRollover: number;
-  bottom: { cashCollected: number; payouts: number; billerCommission: number; billerFromClinicians: number; billerFromCompany: number; billerCommissionPct: number; runningExpenses: number; net: number; outstanding: number; projectedNet: number; processingFee: number; processingFeePct: number; netAfterProcessing: number };
+  bottom: { cashCollected: number; payouts: number; billerCommission: number; billerFromClinicians: number; billerFromCompany: number; billerCommissionPct: number; runningExpenses: number; servicesInvoice: number; net: number; outstanding: number; projectedNet: number; processingFee: number; processingFeePct: number; processingFeeBase: number; processingFeeApplied: boolean; netAfterProcessing: number };
+  servicesInvoice?: { payee: string; total: number } | null; // the admin's fixed monthly services invoice (Akeel)
+  processingFeeStart?: string | null; // date the 2% platform fee became a real deduction
   isAdmin?: boolean; // the builder/admin sees the platform processing-fee line
   builderTasks?: BuilderTask[]; // the viewer's own worklist mounted on the overview
   worklistChip?: string; // chip label on the worklist ("Private" / "Admin only")
@@ -72,6 +80,7 @@ export default function OverviewClient({ data }: { data: OverviewData }) {
 
   const pct = (part: number, whole: number) => (whole > 0 ? (part / whole) * 100 : 0);
   const insMax = Math.max(1, ...data.insurers.map((i) => i.amount));
+  const feeSince = data.processingFeeStart ? new Date(data.processingFeeStart + "T00:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "";
 
   return (
     <>
@@ -133,15 +142,30 @@ export default function OverviewClient({ data }: { data: OverviewData }) {
           <div className="bo-clin">
             {clinicians.map((c) => {
               const total = c.collected + c.owed;
+              // Akeel (services invoice) and the biller (commission statement) don't
+              // have clinical collections — their rows show their own payout and link
+              // to their own document instead of a clinical-detail page.
+              const special = c.servicesInvoice
+                ? { href: `/billing/services-invoice?y=${data.year}&m=${data.month}`, sub: "Monthly services", cap: "Fixed monthly services fee", link: "View invoice →", title: `Open ${c.name}'s services invoice`, lab: "services" }
+                : c.billerStatement
+                ? { href: `/billing/biller/statement?y=${data.year}&m=${data.month}`, sub: "Billing commission", cap: "Commission on insurance collected", link: "View statement →", title: `Open ${c.name}'s payout statement`, lab: "commission" }
+                : null;
+              const href = special ? special.href : `/billing/clinician/${c.id}?y=${data.year}&m=${data.month}`;
               return (
                 <div className="bo-clrow" key={c.id}>
-                  <div className="bo-clhead nav" onClick={() => router.push(`/billing/clinician/${c.id}?y=${data.year}&m=${data.month}`)} role="button" title={`Open ${c.name}'s detail`}>
-                    <div className="nm">{c.name}<small>{c.appts} appointment{c.appts === 1 ? "" : "s"}</small></div>
+                  <div className="bo-clhead nav" onClick={() => router.push(href)} role="button" title={special ? special.title : `Open ${c.name}'s detail`}>
+                    <div className="nm">{c.name}<small>{special ? special.sub : `${c.appts} appointment${c.appts === 1 ? "" : "s"}`}</small></div>
                     <div className="bo-clmid">
-                      <div className="bo-cltrack"><span className="c" style={{ width: `${pct(c.collected, total)}%` }} /><span className="o" style={{ width: `${pct(c.owed, total)}%` }} /></div>
-                      <div className="bo-clcap"><span>{money0(c.collected)} collected</span><span>{c.owed > 0 ? `${money0(c.owed)} outstanding` : "all collected"}</span></div>
+                      {special ? (
+                        <div className="bo-clcap bo-clsvc"><span>{special.cap}</span><span className="bo-clsvclink">{special.link}</span></div>
+                      ) : (
+                        <>
+                          <div className="bo-cltrack"><span className="c" style={{ width: `${pct(c.collected, total)}%` }} /><span className="o" style={{ width: `${pct(c.owed, total)}%` }} /></div>
+                          <div className="bo-clcap"><span>{money0(c.collected)} collected</span><span>{c.owed > 0 ? `${money0(c.owed)} outstanding` : "all collected"}</span></div>
+                        </>
+                      )}
                     </div>
-                    <div className="bo-clpay"><div className="p">{money(c.payout)}</div><div className="s">payout</div></div>
+                    <div className="bo-clpay"><div className="p">{money(c.payout)}</div><div className="s">{special ? special.lab : "payout"}</div></div>
                     <div className="bo-chev">›</div>
                   </div>
                 </div>
@@ -194,8 +218,14 @@ export default function OverviewClient({ data }: { data: OverviewData }) {
               <div className="bo-wfl bo-wfl-sub"><span className="k">↳ the practice&apos;s own agreement</span><span className="v">{money(data.bottom.billerFromCompany)}</span></div>
             )}
             <div className="bo-wfl minus"><span className="k"><span className="bo-dot" style={{ background: "#D9A441" }} />Running expenses</span><span className="v">−{money(data.bottom.runningExpenses)}</span></div>
+            {data.servicesInvoice && (
+              <div className="bo-wfl minus"><span className="k"><span className="bo-dot" style={{ background: "#2F8E93" }} />{data.servicesInvoice.payee} — services <Link href={`/billing/services-invoice?y=${data.year}&m=${data.month}`} className="bo-seclink" style={{ marginLeft: 6 }}>View invoice →</Link></span><span className="v">−{money(data.bottom.servicesInvoice)}</span></div>
+            )}
+            {data.bottom.processingFeeApplied && data.bottom.processingFee > 0 && (
+              <div className="bo-wfl minus"><span className="k"><span className="bo-dot" style={{ background: "#7c5cff" }} />Platform processing fee ({data.bottom.processingFeePct}%{feeSince ? ` · from ${feeSince}` : ""})</span><span className="v">−{money(data.bottom.processingFee)}</span></div>
+            )}
             <div className="bo-wftot"><span className="k">Net this month</span><span className="v" style={{ color: data.bottom.net < 0 ? "var(--neg)" : "var(--ink)" }}>{money0(data.bottom.net)}</span></div>
-            {data.bottom.processingFeePct > 0 && (
+            {!data.bottom.processingFeeApplied && data.bottom.processingFeePct > 0 && (
               <div className="bo-adminfee">
                 <div className="bo-wfl"><span className="k"><span className="bo-dot" style={{ background: "#7c5cff" }} />Platform processing fee <span className="bo-illus">illustrative</span> ({data.bottom.processingFeePct}% of collected)</span><span className="v" style={{ color: "var(--muted)" }}>{money(data.bottom.processingFee)}</span></div>
                 <div className="bo-wfl"><span className="k">Net if it applied</span><span className="v" style={{ color: "var(--muted)" }}>{money0(data.bottom.netAfterProcessing)}</span></div>
@@ -274,6 +304,8 @@ export default function OverviewClient({ data }: { data: OverviewData }) {
                   <tr className="minus"><td>Clinician payouts</td><td className="num">−{money(data.bottom.payouts)}</td></tr>
                   <tr className="minus"><td>Biller commission</td><td className="num">−{money(data.bottom.billerCommission)}</td></tr>
                   <tr className="minus"><td>Running expenses</td><td className="num">−{money(data.bottom.runningExpenses)}</td></tr>
+                  {data.servicesInvoice && <tr className="minus"><td>{data.servicesInvoice.payee} — services</td><td className="num">−{money(data.bottom.servicesInvoice)}</td></tr>}
+                  {data.bottom.processingFeeApplied && data.bottom.processingFee > 0 && <tr className="minus"><td>Platform processing fee ({data.bottom.processingFeePct}%)</td><td className="num">−{money(data.bottom.processingFee)}</td></tr>}
                   <tr className="tot"><td>Net this month</td><td className="num">{money0(data.bottom.net)}</td></tr>
                 </tbody>
               </table>

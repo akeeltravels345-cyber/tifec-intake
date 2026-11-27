@@ -72,6 +72,30 @@ function transport() {
   });
 }
 
+/** Check the SMTP connection + login WITHOUT sending any email (nodemailer's
+ *  verify). Reports which SMTP settings are present (never the secret values) and
+ *  the exact error if the handshake/auth fails — the quickest way to tell a
+ *  config problem (wrong password, blocked auth) from a per-message rejection. */
+export async function verifyEmailTransport(): Promise<{ ok: boolean; reason?: string; env: Record<string, unknown> }> {
+  const env = {
+    host: process.env.SMTP_HOST || null,
+    port: process.env.SMTP_PORT || "587 (default)",
+    secure: Number(process.env.SMTP_PORT) === 465,
+    hasUser: !!process.env.SMTP_USER,
+    hasPass: !!process.env.SMTP_PASS,
+    fromAddress: process.env.SMTP_FROM || process.env.SMTP_USER || null,
+    fromMatchesUser: (process.env.SMTP_FROM || process.env.SMTP_USER || "") === (process.env.SMTP_USER || ""),
+  };
+  if (!process.env.SMTP_HOST) return { ok: false, reason: "SMTP not configured (no SMTP_HOST)", env };
+  try {
+    await transport().verify();
+    return { ok: true, env };
+  } catch (err) {
+    const e = err as { response?: string; code?: string; message?: string };
+    return { ok: false, reason: `${e?.code ? `[${e.code}] ` : ""}${e?.response || e?.message || String(err)}`, env };
+  }
+}
+
 /** Title + first name, ignoring surname/parentheticals (e.g. "Dr. Joan Latty" → "Dr. Joan", "Nick O'Connor" → "Nick"). */
 function greetingName(name: string): string {
   const cleaned = name.replace(/\(.*?\)/g, "").trim();
@@ -368,7 +392,25 @@ export async function sendClientEmail(to: string, subject: string, text: string)
     return { sent: true };
   } catch (err) {
     console.error("Client email failed:", err);
-    return { sent: false, reason: "send failed" };
+    return { sent: false, reason: `send failed: ${err instanceof Error ? err.message : String(err)}` };
+  }
+}
+
+/** Send a plain email carrying one file attachment (e.g. the weekly continuity
+ *  backup). Surfaces the real SMTP error so a failed backup is diagnosable. */
+export async function sendDocumentEmail(to: string, subject: string, text: string, filename: string, content: Buffer | string, contentType = "application/octet-stream"): Promise<{ sent: boolean; reason?: string }> {
+  try {
+    if (!process.env.SMTP_HOST) return { sent: false, reason: "SMTP not configured (dev mode)" };
+    await transport().sendMail({
+      from: { name: FROM_NAME, address: process.env.SMTP_FROM || process.env.SMTP_USER || "" },
+      to, subject, text,
+      attachments: [{ filename, content, contentType }],
+    });
+    return { sent: true };
+  } catch (err) {
+    console.error("Document email failed:", err);
+    const e = err as { response?: string; message?: string };
+    return { sent: false, reason: e?.response || e?.message || String(err) };
   }
 }
 
@@ -387,6 +429,8 @@ export interface ClientEmailArgs {
   buttons?: { label: string; url: string }[];  // call-to-action links
   note?: string;                               // subtle callout
   outro?: string;                              // closing paragraph before sign-off
+  footerNote?: string;                         // confidentiality line (defaults to the client wording)
+  replyTo?: { name?: string; email?: string }; // where a client's reply goes (e.g. the booking clinician)
   logoCid?: string;
 }
 
@@ -436,7 +480,7 @@ export function buildClientEmail(a: ClientEmailArgs): { text: string; html: stri
       </td></tr>
       <tr><td style="padding:20px 38px;background:${PC.footBg};border-top:1px solid ${PC.border};">
         <div style="font-size:12.5px;font-weight:700;color:${PC.ink};">${escapeHtml(PRACTICE_NAME)}</div>
-        <div style="font-size:10.5px;color:#9aa7a8;line-height:1.5;margin-top:3px;">This email is confidential and intended only for the named client.</div>
+        <div style="font-size:10.5px;color:#9aa7a8;line-height:1.5;margin-top:3px;">${escapeHtml(a.footerNote || "This email is confidential and intended only for the named client.")}</div>
       </td></tr>
     </table>
   </td></tr></table>
@@ -471,13 +515,15 @@ export async function sendBrandedEmail(to: string, subject: string, args: Client
     await transport().sendMail({
       from: { name: FROM_NAME, address: process.env.SMTP_FROM || process.env.SMTP_USER || "" },
       to, subject, text, html, attachments: attachments.length ? attachments : undefined,
+      // Replies go to the booking clinician when one is given (else the mailbox).
+      ...(args.replyTo?.email ? { replyTo: { name: args.replyTo.name || "", address: args.replyTo.email } } : {}),
       // A text/calendar alternative helps Gmail / Apple show an "add to calendar" chip.
       ...(ics ? { icalEvent: { method: ics.method, content: ics.content } } : {}),
     });
     return { sent: true };
   } catch (err) {
     console.error("Client email failed:", err);
-    return { sent: false, reason: "send failed" };
+    return { sent: false, reason: `send failed: ${err instanceof Error ? err.message : String(err)}` };
   }
 }
 
@@ -654,29 +700,51 @@ export interface ClaimEmailArgs {
   logoCid?: string;
 }
 
-/** Default cover note to the insurer, shown in the preview for the biller to edit.
- *  Wording set by the biller; kept generic (no patient/amount interpolation). The
- *  args remain for callers and in case the message is personalised again later. */
+/** PLAIN vs BRANDED claim email. TIFEC wants a plain, un-branded email (no logo,
+ *  header, footer or disclaimer) with a sign-off; every OTHER practice that
+ *  reuses this app keeps the branded layout. TIFEC (this deployment) is plain by
+ *  default so it needs no config; a reused deployment turns the branding back on
+ *  with the env var CLAIM_EMAIL_STYLE=branded. */
+export function claimEmailPlain(): boolean {
+  return (process.env.CLAIM_EMAIL_STYLE || "").trim().toLowerCase() !== "branded";
+}
+
+/** Sign-off on the PLAIN claim cover note (TIFEC's billing contact). Editable
+ *  per-send in the preview; change here if the contact changes. */
+export const CLAIM_SIGNATURE = "Nick O'Connor, MBA\nBillings Coordinator";
+
+/** Default cover note to the insurer, shown in the preview for the biller to
+ *  edit. The plain (TIFEC) version ends with the sign-off; the branded version
+ *  relies on the footer, so it has none. */
 export function defaultClaimMessage(_payerName: string, _patientName: string, _practiceName: string, _total: number, _memberId?: string): string {
-  return [
+  const lines = [
     "Greetings to the Health Team,",
     "",
     "Please see attached claims for the subject patient.",
     "",
     "Thank you for your assistance with processing this claim.",
-  ].join("\n");
+  ];
+  if (claimEmailPlain()) lines.push("", CLAIM_SIGNATURE);
+  return lines.join("\n");
 }
 
-/** Subject + text + HTML for the claim email (exported so it can be previewed). */
+/** Subject + text + HTML for the claim email. Plain mode (TIFEC) is just the
+ *  cover note; branded mode (default, for other practices) keeps the logo,
+ *  header, practice footer and confidentiality disclaimer. */
 export function buildClaimEmail(args: ClaimEmailArgs): { subject: string; text: string; html: string } {
-  const subject = args.subject?.trim() || `CMS-1500 claim — ${args.patientName} — ${args.practiceName}`;
+  const subject = args.subject?.trim() || `${args.patientName} claim`;
   const text = args.message;
   const bodyHtml = escapeHtml(args.message).replace(/\n/g, "<br>");
 
+  if (claimEmailPlain()) {
+    const html = `<!doctype html><html><head><meta charset="utf-8"></head><body><div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222222;">${bodyHtml}</div></body></html>`;
+    return { subject, text, html };
+  }
+
+  // Branded (default) — the layout other practices using this app keep.
   const header = args.logoCid
     ? `<img src="cid:${args.logoCid}" alt="${escapeHtml(args.practiceName)}" height="46" style="height:46px;width:auto;display:block;margin:0 auto;" />`
     : `<div style="font-size:20px;font-weight:700;color:${INV_INDIGO};">${escapeHtml(args.practiceName)}</div>`;
-
   const addressLine = (args.practice?.addressLines ?? []).map(escapeHtml).join(", ");
   const contactLine = [args.practice?.phone, args.practice?.email, args.practice?.website]
     .filter(Boolean).map((s) => escapeHtml(String(s))).join("&nbsp;&nbsp;&middot;&nbsp;&nbsp;");
@@ -689,9 +757,8 @@ export function buildClaimEmail(args: ClaimEmailArgs): { subject: string; text: 
         <tr><td style="height:5px;background:${INV_INDIGO};background:linear-gradient(90deg,${INV_INDIGO},${INV_TEAL},${INV_GOLD});font-size:0;line-height:0;">&nbsp;</td></tr>
         <tr><td align="center" style="padding:32px 40px 0;">${header}</td></tr>
         <tr><td align="center" style="padding:22px 40px 0;">
-          <div style="font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:${BRAND_MUTED};">Insurance claim · CMS-1500</div>
-          <div style="font-size:26px;font-weight:700;color:${INV_INDIGO};margin:7px 0 3px;">${invMoney(args.total)}</div>
-          <div style="font-size:12.5px;color:${BRAND_MUTED};">${escapeHtml(args.patientName)}${args.memberId ? ` · member ${escapeHtml(args.memberId)}` : ""}</div>
+          <div style="font-size:14px;font-weight:700;color:${INV_INDIGO};">${escapeHtml(args.patientName)}</div>
+          ${args.memberId ? `<div style="font-size:12.5px;color:${BRAND_MUTED};margin-top:3px;">member ${escapeHtml(args.memberId)}</div>` : ""}
         </td></tr>
         <tr><td style="padding:22px 40px 0;"><div style="border-top:1px solid ${BRAND_LINE};font-size:0;line-height:0;">&nbsp;</div></td></tr>
         <tr><td style="padding:22px 40px 26px;font-size:15px;line-height:1.7;color:${BRAND_CHARCOAL};">${bodyHtml}</td></tr>
@@ -699,7 +766,7 @@ export function buildClaimEmail(args: ClaimEmailArgs): { subject: string; text: 
           <div style="font-size:13.5px;font-weight:700;color:${BRAND_CHARCOAL};margin-bottom:5px;">${escapeHtml(args.practiceName)}</div>
           ${addressLine ? `<div style="font-size:12px;color:${BRAND_MUTED};line-height:1.6;">${addressLine}</div>` : ""}
           ${contactLine ? `<div style="font-size:12px;color:${BRAND_MUTED};line-height:1.6;">${contactLine}</div>` : ""}
-          <div style="font-size:10.5px;color:#a7a49c;line-height:1.5;margin-top:9px;">This email and its attachment contain protected health information intended only for the named payer. If you received it in error, please delete it and notify us.</div>
+          <div style="font-size:10.5px;color:#a7a49c;line-height:1.5;margin-top:9px;">DISCLAIMER: This e-mail and any file(s) transmitted with it, is intended for the exclusive use by the person(s) mentioned above as recipient(s). This e-mail may contain confidential information and/or information protected by intellectual property rights or other rights. If you are not the intended recipient of this e-mail, you are hereby notified that any dissemination, distribution, copying, or action taken in relation to the contents of and attachments to this e-mail is strictly prohibited and may be unlawful. If you have received this e-mail in error, please notify the sender and delete the original and any copies of this e-mail and any printouts immediately from your system and destroy all copies of it.</div>
         </td></tr>
       </table>
     </td></tr>
@@ -713,7 +780,8 @@ export function buildClaimEmail(args: ClaimEmailArgs): { subject: string; text: 
  *  CMS-1500-<patient>.pdf. Replies (denials, queries) go to the sender. */
 export async function sendClaimEmail(args: ClaimEmailArgs & { pdf: Uint8Array; filename?: string }): Promise<{ sent: boolean; reason?: string }> {
   try {
-    const logo = invoiceEmailLogo();
+    // Branded mode carries the practice logo inline; plain (TIFEC) mode has none.
+    const logo = claimEmailPlain() ? null : invoiceEmailLogo();
     const logoCid = logo ? INVOICE_LOGO_CID : undefined;
     const { subject, text, html } = buildClaimEmail({ ...args, logoCid });
     if (!process.env.SMTP_HOST) {
@@ -736,6 +804,10 @@ export async function sendClaimEmail(args: ClaimEmailArgs & { pdf: Uint8Array; f
     return { sent: true };
   } catch (err) {
     console.error("Claim email failed:", err);
-    return { sent: false, reason: "send failed" };
+    // Surface the real reason (SMTP response / auth error) so the biller can see
+    // what went wrong instead of a bare "send failed".
+    const e = err as { response?: string; code?: string; message?: string };
+    const detail = e?.response || e?.message || String(err);
+    return { sent: false, reason: `send failed: ${e?.code ? `[${e.code}] ` : ""}${detail}` };
   }
 }

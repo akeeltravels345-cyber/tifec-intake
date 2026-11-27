@@ -25,7 +25,17 @@ export interface Insurer {
   billStyle?: "claim" | "invoice";
   /** Claims email — where the biller sends this payer's CMS-1500 for processing. */
   email?: string;
+  /** Insurance BENEFIT-POOL behaviour (V2 auto-calc). When set, this payer treats
+   *  the client's annual benefit (ClientBenefit) as a pool: the copay % applies
+   *  while the pool has funds, then coverage changes per this rule once it's used
+   *  up — "fullyCovered" (insurance 100% / copay 0), "clientPays" (client 100%),
+   *  or "pause" (needs review). UNSET = a flat copay % with no annual cap (today's
+   *  behaviour), so the benefit-pool logic is fully opt-in per payer. */
+  benefitRunOut?: "fullyCovered" | "clientPays" | "pause";
 }
+/** The allowed benefit run-out rules (shared by the API + the Setup UI). */
+export const BENEFIT_RUN_OUT = ["fullyCovered", "clientPays", "pause"] as const;
+export type BenefitRunOut = (typeof BENEFIT_RUN_OUT)[number];
 
 // A clinician OUTSIDE the practice whose billing the biller handles privately.
 // They have no intake login and never appear in Demo Practice's own revenue or payouts —
@@ -93,19 +103,50 @@ export interface ProviderConfig {
   claimsReplyToName?: string;
   claimsReplyToEmail?: string;
 }
+export interface ServicesInvoiceLine {
+  id: string;
+  description: string;   // e.g. "Ongoing website support"
+  detail?: string;       // e.g. "Includes clinician online support"
+  amount: number;        // monthly KYD
+}
+/** A fixed monthly SERVICES invoice from a team member (e.g. the admin, Akeel)
+ *  to the practice. Unlike the biller's commission (computed from collections),
+ *  this is a flat agreed fee. It appears on the owner overview as its own cost
+ *  line and as a printable invoice. Bank details are entered in Setup and stored
+ *  here (in the DB) — deliberately NOT hardcoded in source. */
+export interface ServicesInvoiceConfig {
+  enabled: boolean;
+  payeeName?: string;      // "Akeel O'Connor"
+  invoiceNumber?: string;  // "0014"
+  terms?: string;          // "Due on receipt"
+  lineItems: ServicesInvoiceLine[];
+  bankName?: string;       // entered in Setup, stored in DB (never in source)
+  accountNumber?: string;
+  routingNumber?: string;
+}
 export interface PracticeConfig {
   billerCommissionPct: number; // % of insurance collected paid to the biller
   processingFeePct?: number; // builder's platform fee — % of TOTAL cash collected
+  /** The date (YYYY-MM-DD) the processing fee becomes a REAL deduction: it is
+   *  charged only on cash collected on/after this date, so switching it on never
+   *  rewrites closed months. Unset = the fee is illustrative only (not deducted). */
+  processingFeeStart?: string;
   runningExpenses: RunningExpense[]; // base/default list — the fallback for any month
   /** Per-month expense snapshots (key "YYYY-MM"). Expenses change month to month,
    *  so each month can carry its own set; a month with no snapshot carries forward
    *  the most recent earlier month's, falling back to the base list. */
   monthlyExpenses?: Record<string, RunningExpense[]>;
   provider?: ProviderConfig;
+  /** The admin's fixed monthly services invoice (Akeel). Its own cost line on the
+   *  owner overview + a printable invoice. */
+  servicesInvoice?: ServicesInvoiceConfig;
 }
 export const DEFAULT_PRACTICE_CONFIG: PracticeConfig = {
   billerCommissionPct: 3,
   processingFeePct: 2,
+  // The 2% platform fee starts as a real deduction on 2027-01-01 — charged only on
+  // cash collected on/after this date, so nothing is charged for the rest of 2026.
+  processingFeeStart: "2027-01-01",
   provider: {},
   runningExpenses: [
     { id: "mktg", name: "Marketing & admin", detail: "Akeel O'Connor", amount: 1300, breakdown: [
@@ -116,6 +157,20 @@ export const DEFAULT_PRACTICE_CONFIG: PracticeConfig = {
     { id: "workspace", name: "Google Workspace", detail: "Email & docs", amount: 40 },
     { id: "books", name: "Bookkeeping", detail: "Monthly accounts", amount: 30 },
   ],
+  servicesInvoice: {
+    enabled: true,
+    payeeName: "Akeel O'Connor",
+    invoiceNumber: "0014",
+    terms: "Due on receipt",
+    lineItems: [
+      { id: "web", description: "Ongoing website support", detail: "Includes clinician online support", amount: 500 },
+      { id: "smm", description: "Social media management", detail: "Marketing & content coordination", amount: 500 },
+      { id: "ads", description: "Social media ads", detail: "Ad spend management", amount: 300 },
+      { id: "billing", description: "Billing system maintenance", detail: "Upkeep of billing & invoicing module", amount: 100 },
+    ],
+    // Bank details intentionally empty here — enter them once in Setup; they save
+    // to the DB, never to source.
+  },
 };
 
 export interface ClinicianBillingSettings {
@@ -133,8 +188,13 @@ export interface ClinicianBillingSettings {
 
 /** Self-pay disposition. Undefined/null = paid in full at the visit (the default,
  *  so legacy self-pay is unchanged). "owing" = a running balance the client still
- *  owes. "waived" = the fee was written off. Ignored for insured sessions. */
-export type SelfPayStatus = "owing" | "waived" | null;
+ *  owes. "waived" = the fee was written off. "probono" = free care, given at no
+ *  charge (recorded for reporting, never billed, collected, or paid out).
+ *  Ignored for insured sessions. */
+export type SelfPayStatus = "owing" | "waived" | "probono" | null;
+/** Coerce a stored/incoming value to a valid self-pay disposition. */
+export const asSelfPayStatus = (v: unknown): SelfPayStatus =>
+  v === "owing" || v === "waived" || v === "probono" ? v : null;
 
 export interface SessionInput {
   clinicianId: string;
@@ -249,6 +309,7 @@ async function ensureInsurerColumns(sql: Awaited<ReturnType<typeof pg>>): Promis
     await sql`ALTER TABLE billing_insurers ADD COLUMN IF NOT EXISTS claim_code TEXT`;
     await sql`ALTER TABLE billing_insurers ADD COLUMN IF NOT EXISTS bill_style TEXT`;
     await sql`ALTER TABLE billing_insurers ADD COLUMN IF NOT EXISTS email TEXT`;
+    await sql`ALTER TABLE billing_insurers ADD COLUMN IF NOT EXISTS benefit_run_out TEXT`;
     insurerColsEnsured = true;
   } catch (e) { console.error("ensureInsurerColumns failed:", e); }
 }
@@ -258,25 +319,25 @@ export async function listInsurers(): Promise<Insurer[]> {
     const sql = await pg();
     await ensureInsurerColumns(sql);
     const rows = (await sql`SELECT * FROM billing_insurers ORDER BY name`) as Record<string, unknown>[];
-    return rows.map((r) => ({ id: r.id as string, name: r.name as string, copayType: r.copay_type as CopayType, copayRate: num(r.copay_rate), active: !!r.active, claimCode: r.claim_code ? String(r.claim_code) : undefined, billStyle: r.bill_style === "invoice" ? "invoice" : undefined, email: r.email ? String(r.email) : undefined }));
+    return rows.map((r) => ({ id: r.id as string, name: r.name as string, copayType: r.copay_type as CopayType, copayRate: num(r.copay_rate), active: !!r.active, claimCode: r.claim_code ? String(r.claim_code) : undefined, billStyle: r.bill_style === "invoice" ? "invoice" : undefined, email: r.email ? String(r.email) : undefined, benefitRunOut: (BENEFIT_RUN_OUT as readonly string[]).includes(String(r.benefit_run_out)) ? (String(r.benefit_run_out) as BenefitRunOut) : undefined }));
   }
   return readJson<Insurer[]>(INS_FILE, []);
 }
 
 export async function upsertInsurer(ins: Omit<Insurer, "id"> & { id?: string }): Promise<Insurer> {
-  const row: Insurer = { id: ins.id || randomId(), name: ins.name, copayType: ins.copayType, copayRate: ins.copayRate, active: ins.active ?? true, claimCode: ins.claimCode?.trim() || undefined, billStyle: ins.billStyle === "invoice" ? "invoice" : undefined, email: ins.email?.trim() || undefined };
+  const row: Insurer = { id: ins.id || randomId(), name: ins.name, copayType: ins.copayType, copayRate: ins.copayRate, active: ins.active ?? true, claimCode: ins.claimCode?.trim() || undefined, billStyle: ins.billStyle === "invoice" ? "invoice" : undefined, email: ins.email?.trim() || undefined, benefitRunOut: (BENEFIT_RUN_OUT as readonly string[]).includes(String(ins.benefitRunOut)) ? (ins.benefitRunOut as BenefitRunOut) : undefined };
   if (usePostgres) {
     const sql = await pg();
     await ensureInsurerColumns(sql); // make sure claim_code/bill_style/email exist before we write them
     try {
       await sql`
-        INSERT INTO billing_insurers (id, name, copay_type, copay_rate, active, claim_code, bill_style, email)
-        VALUES (${row.id}, ${row.name}, ${row.copayType}, ${row.copayRate}, ${row.active}, ${row.claimCode ?? null}, ${row.billStyle ?? null}, ${row.email ?? null})
-        ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, copay_type = EXCLUDED.copay_type, copay_rate = EXCLUDED.copay_rate, active = EXCLUDED.active, claim_code = EXCLUDED.claim_code, bill_style = EXCLUDED.bill_style, email = EXCLUDED.email`;
+        INSERT INTO billing_insurers (id, name, copay_type, copay_rate, active, claim_code, bill_style, email, benefit_run_out)
+        VALUES (${row.id}, ${row.name}, ${row.copayType}, ${row.copayRate}, ${row.active}, ${row.claimCode ?? null}, ${row.billStyle ?? null}, ${row.email ?? null}, ${row.benefitRunOut ?? null})
+        ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, copay_type = EXCLUDED.copay_type, copay_rate = EXCLUDED.copay_rate, active = EXCLUDED.active, claim_code = EXCLUDED.claim_code, bill_style = EXCLUDED.bill_style, email = EXCLUDED.email, benefit_run_out = EXCLUDED.benefit_run_out`;
     } catch (e) {
       if (!isMissingColumn(e)) throw e; // a real failure must surface, not silently drop columns
       try {
-        // email column not migrated yet — write with bill_style but without email.
+        // email/benefit_run_out column not migrated yet — write with bill_style but without them.
         await sql`
           INSERT INTO billing_insurers (id, name, copay_type, copay_rate, active, claim_code, bill_style)
           VALUES (${row.id}, ${row.name}, ${row.copayType}, ${row.copayRate}, ${row.active}, ${row.claimCode ?? null}, ${row.billStyle ?? null})
@@ -484,8 +545,63 @@ export async function savePracticeConfig(cfg: PracticeConfig): Promise<PracticeC
   return cfg;
 }
 
+// ===================== Custom diagnoses (biller-added ICD-10) ===============
+// The built-in ICD-10 library (lib/icd10.ts) is fixed. These are extra diagnoses
+// the practice adds themselves (e.g. a code a payer requires that isn't in the
+// library). Stored as one JSON blob in billing_config so no migration is needed,
+// and merged into the diagnosis picker alongside the built-in codes.
+export interface CustomDiagnosis {
+  code: string;
+  description: string;
+  category: string;
+  addedBy?: string;
+  addedAt?: string;
+}
+const DX_FILE = "billing-diagnoses.local.json";
+
+export async function listCustomDiagnoses(): Promise<CustomDiagnosis[]> {
+  if (usePostgres) {
+    const sql = await pg();
+    const rows = (await sql`SELECT value FROM billing_config WHERE key = 'custom_diagnoses'`) as { value: unknown }[];
+    if (rows.length && rows[0].value) {
+      const v = (typeof rows[0].value === "string" ? JSON.parse(rows[0].value) : rows[0].value) as CustomDiagnosis[];
+      return Array.isArray(v) ? v : [];
+    }
+    return [];
+  }
+  return readJson<CustomDiagnosis[]>(DX_FILE, []);
+}
+
+async function saveCustomDiagnoses(list: CustomDiagnosis[]): Promise<void> {
+  if (usePostgres) {
+    const sql = await pg();
+    await sql`
+      INSERT INTO billing_config (key, value) VALUES ('custom_diagnoses', ${JSON.stringify(list)}::jsonb)
+      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+    return;
+  }
+  writeJson(DX_FILE, list);
+}
+
+/** Add one custom diagnosis. Returns the full custom list. Idempotent on code
+ *  (a code already present — in the custom list — is left as-is, not duplicated). */
+export async function addCustomDiagnosis(dx: CustomDiagnosis): Promise<CustomDiagnosis[]> {
+  const code = dx.code.trim().toUpperCase();
+  const all = await listCustomDiagnoses();
+  if (all.some((d) => d.code.trim().toUpperCase() === code)) return all;
+  const next = [...all, { ...dx, code, description: dx.description.trim(), category: (dx.category || "").trim() || "Other / Custom" }];
+  await saveCustomDiagnoses(next);
+  return next;
+}
+
 export const runningExpensesTotal = (cfg: PracticeConfig): number =>
   Math.round(cfg.runningExpenses.reduce((t, e) => t + (e.amount || 0), 0) * 100) / 100;
+
+/** Total of the admin's fixed monthly services invoice (0 when disabled/unset). */
+export const servicesInvoiceTotal = (cfg: PracticeConfig): number =>
+  cfg.servicesInvoice?.enabled
+    ? Math.round(cfg.servicesInvoice.lineItems.reduce((t, l) => t + (l.amount || 0), 0) * 100) / 100
+    : 0;
 
 /** The expenses that apply to a given month: that month's snapshot if it exists,
  *  otherwise the most recent EARLIER month's snapshot (carried forward), otherwise
@@ -544,7 +660,7 @@ function decryptSession(s: StoredSession): BillingSession {
     dateOfService: s.dateOfService, cptCodes: s.cptCodes || [], durationHours: num(s.durationHours), totalCost: num(s.totalCost),
     copayCollected: num(s.copayCollected), copayDue: s.copayDue == null ? num(s.copayCollected) : num(s.copayDue),
     copayPaidDate: s.copayPaidDate ?? null,
-    selfPayStatus: s.selfPayStatus === "owing" || s.selfPayStatus === "waived" ? s.selfPayStatus : null,
+    selfPayStatus: asSelfPayStatus(s.selfPayStatus),
     billedDate: s.billedDate ?? null, insurancePaid: !!s.insurancePaid, paidDate: s.paidDate,
     insuranceDisposition: s.insuranceDisposition === "writeoff" || s.insuranceDisposition === "writedown" ? s.insuranceDisposition : null,
     insuranceCollected: s.insuranceCollected == null ? null : num(s.insuranceCollected),
@@ -682,7 +798,7 @@ async function loadStored(): Promise<StoredSession[]> {
       // undefined so decryptSession falls back to copay_collected for those.
       totalCost: num(r.total_cost), copayCollected: num(r.copay_collected), copayDue: r.copay_due == null ? undefined : num(r.copay_due),
       copayPaidDate: copayDates[r.id as string] ?? null,
-      selfPayStatus: r.self_pay_status === "owing" || r.self_pay_status === "waived" ? r.self_pay_status : null,
+      selfPayStatus: asSelfPayStatus(r.self_pay_status),
       billedDate: r.billed_date ? String(r.billed_date).slice(0, 10) : null, insurancePaid: !!r.insurance_paid,
       paidDate: r.paid_date ? String(r.paid_date).slice(0, 10) : null,
       insuranceDisposition: adj[r.id as string]?.disposition ?? null, insuranceCollected: adj[r.id as string]?.collected ?? null,
@@ -706,6 +822,48 @@ export async function getSession(id: string): Promise<BillingSession | null> {
   const all = await loadStored();
   const s = all.find((x) => x.id === id);
   return s ? decryptSession(s) : null;
+}
+
+/** Count sessions per client id (for the duplicate-merge review). */
+export async function sessionCountsByClient(): Promise<Map<string, number>> {
+  const all = await loadStored();
+  const m = new Map<string, number>();
+  for (const s of all) if (s.clientId) m.set(s.clientId, (m.get(s.clientId) ?? 0) + 1);
+  return m;
+}
+
+/** Repoint every session from one client record to another (client-merge tool).
+ *  Returns how many sessions moved. */
+export async function reassignSessionsClient(fromClientId: string, toClientId: string): Promise<number> {
+  if (!fromClientId || !toClientId || fromClientId === toClientId) return 0;
+  if (usePostgres) {
+    const sql = await pg();
+    const rows = (await sql`UPDATE billing_sessions SET client_id = ${toClientId} WHERE client_id = ${fromClientId} RETURNING id`) as { id: string }[];
+    return rows.length;
+  }
+  const all = readJson<StoredSession[]>(SESS_FILE, []);
+  let n = 0;
+  for (const s of all) if (s.clientId === fromClientId) { s.clientId = toClientId; n++; }
+  if (n) writeJson(SESS_FILE, all);
+  return n;
+}
+
+/** Re-stamp the encrypted name snapshot on every session of a client after the
+ *  client is renamed, so the billing queue and lists show the corrected name
+ *  (claims already read the client record). Returns how many sessions updated. */
+export async function renameSessionsClient(clientId: string, first: string, last: string): Promise<number> {
+  if (!clientId) return 0;
+  const clientEnc = encrypt(JSON.stringify({ first, last }));
+  if (usePostgres) {
+    const sql = await pg();
+    const rows = (await sql`UPDATE billing_sessions SET client_enc = ${clientEnc} WHERE client_id = ${clientId} RETURNING id`) as { id: string }[];
+    return rows.length;
+  }
+  const all = readJson<StoredSession[]>(SESS_FILE, []);
+  let n = 0;
+  for (const s of all) if (s.clientId === clientId) { s.clientEnc = clientEnc; n++; }
+  if (n) writeJson(SESS_FILE, all);
+  return n;
 }
 
 /** Settle (or unsettle) a self-pay balance from the billing queue: paid means the

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { Appointment, AppointmentType, AppointmentMode, AppointmentStatus, DayHours, DateOverride } from "@/lib/scheduling";
+import { getClinician } from "@/lib/clinicians";
 
 interface Clin { id: string; name: string; }
 interface Insurer { id: string; name: string; }
@@ -9,7 +10,10 @@ interface Avail { clinicianId: string; weekly: DayHours[]; overrides: DateOverri
 
 const CAY = 5; // Cayman is UTC-5 year-round (no DST)
 const DOW = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const DAY_START = 7, DAY_END = 20, HOUR = 92; // 7am-8pm, 92px/hour (roomy so a session's details fit)
+const DAY_START = 8, DAY_END = 20; // 8am-8pm
+// Vertical scale of the day/week grid. Phones get a taller hour so a short
+// (15-30 min) appointment still has room to show the client name + time.
+const HOUR_DESKTOP = 118, HOUR_PHONE = 150;
 const MODE_LABEL: Record<AppointmentMode, string> = { in_person: "In person", virtual: "Virtual", either: "Either" };
 // How a mode reads on the calendar block (Acuity-style) and its colour.
 const CAL_MODE_LABEL: Record<AppointmentMode, string> = { in_person: "In Person", virtual: "Online", either: "In Person / Online" };
@@ -20,6 +24,12 @@ const MODE_TINT: Record<AppointmentMode, { bg: string; bar: string; fg: string }
   virtual: { bg: "var(--appt-on-bg)", bar: "var(--appt-on-bar)", fg: "var(--appt-on-fg)" },   // green
   either: { bg: "var(--appt-ei-bg)", bar: "var(--appt-ei-bar)", fg: "var(--appt-ei-fg)" },    // teal
 };
+// Free consultations stand out in red so they're easy to spot on the calendar.
+const FREE_TINT = { bg: "var(--appt-free-bg)", bar: "var(--appt-free-bar)", fg: "var(--appt-free-fg)" };
+const isFreeConsult = (name: string | undefined | null) => /free\b.*consult/i.test(name || "");
+// Most TIFEC type names embed the mode ("… - In Person" / "… - Online"); the
+// calendar shows mode on its own line, so strip that suffix from the type label.
+const cleanTypeName = (name: string | undefined | null) => (name || "").replace(/\s*-\s*(in\s*person|online|virtual)\b/i, "").replace(/\s{2,}/g, " ").trim();
 const STATUS: { key: AppointmentStatus; label: string }[] = [
   { key: "booked", label: "Booked" }, { key: "confirmed", label: "Confirmed" },
   { key: "seen", label: "Seen" }, { key: "no_show", label: "No-show" }, { key: "cancelled", label: "Cancelled" },
@@ -36,6 +46,12 @@ const TOOL_ICONS: Record<string, React.ReactNode> = {
   gear: <><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></>,
   wand: <><path d="M12 3l1.7 3.9L18 8.5l-3.9 1.6L12 14l-1.6-3.9L6 8.5l3.9-1.6z" /><path d="M18.5 14.5l.9 2 2 .9-2 .9-.9 2-.9-2-2-.9 2-.9z" /></>,
   dots: <><circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" /><circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none" /></>,
+  share: <><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><line x1="8.6" y1="10.5" x2="15.4" y2="6.5" /><line x1="8.6" y1="13.5" x2="15.4" y2="17.5" /></>,
+  check: <><polyline points="20 6 9 17 4 12" /></>,
+  list: <><line x1="8" y1="6" x2="21" y2="6" /><line x1="8" y1="12" x2="21" y2="12" /><line x1="8" y1="18" x2="21" y2="18" /><circle cx="4" cy="6" r="1" fill="currentColor" stroke="none" /><circle cx="4" cy="12" r="1" fill="currentColor" stroke="none" /><circle cx="4" cy="18" r="1" fill="currentColor" stroke="none" /></>,
+  users: <><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></>,
+  sliders: <><line x1="4" y1="21" x2="4" y2="14" /><line x1="4" y1="10" x2="4" y2="3" /><line x1="12" y1="21" x2="12" y2="12" /><line x1="12" y1="8" x2="12" y2="3" /><line x1="20" y1="21" x2="20" y2="16" /><line x1="20" y1="12" x2="20" y2="3" /><line x1="1" y1="14" x2="7" y2="14" /><line x1="9" y1="8" x2="15" y2="8" /><line x1="17" y1="16" x2="23" y2="16" /></>,
+  trend: <><polyline points="23 6 13.5 15.5 8.5 10.5 1 18" /><polyline points="17 6 23 6 23 12" /></>,
 };
 function ToolIcon({ name }: { name: string }) {
   return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{TOOL_ICONS[name]}</svg>;
@@ -57,16 +73,19 @@ const hhmm = (minutes: number) => `${pad(Math.floor(minutes / 60))}:${pad(minute
 const label12 = (minutes: number) => { let h = Math.floor(minutes / 60); const m = minutes % 60; const ap = h < 12 ? "am" : "pm"; h = h % 12 || 12; return `${h}${m ? ":" + pad(m) : ""}${ap}`; };
 const prettyDate = (dateStr: string) => { const [y, m, d] = partsOf(dateStr); return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short" }); };
 
-type Draft = Partial<Appointment> & { _date?: string; _startMin?: number; _durMin?: number; _repeatEvery?: number; _repeatCount?: number; _repeatEnds?: "count" | "date"; _repeatUntil?: string };
+type Draft = Partial<Appointment> & { _date?: string; _startMin?: number; _durMin?: number; _repeatEvery?: number; _repeatCount?: number; _repeatEnds?: "count" | "date" | "year"; _repeatUntil?: string; _allDay?: boolean; _blockThrough?: string };
 
 const toMin = (hhmm: string) => { const [h, m] = hhmm.split(":").map(Number); return h * 60 + m; };
 
-export default function CalendarView({ clinicians, types, insurers, availabilities, todayCayman, initial, canEditAll = true, lockedClinicianId = null, hoursHref = null, connectionsHref = null, connectionsLabel = "Settings", connectionsIcon = "gear", statsHref = null, intakeHref = null, linksHref = null, setupHref = null }: {
-  clinicians: Clin[]; types: AppointmentType[]; insurers: Insurer[]; availabilities: Avail[]; todayCayman: string; initial: Appointment[]; canEditAll?: boolean; lockedClinicianId?: string | null; hoursHref?: string | null; connectionsHref?: string | null; connectionsLabel?: string; connectionsIcon?: string; statsHref?: string | null; intakeHref?: string | null; linksHref?: string | null; setupHref?: string | null;
+export default function CalendarView({ clinicians, types, insurers, availabilities, todayCayman, initial, canEditAll = true, lockedClinicianId = null, myClinicianId = null, defaultWho = null, origin = null, hoursHref = null, connectionsHref = null, connectionsLabel = "Settings", connectionsIcon = "gear", statsHref = null, intakeHref = null, linksHref = null, setupHref = null, servicesHref = null, waitlistHref = null, insightsHref = null, bookingRulesHref = null, intakeForms = [] }: {
+  clinicians: Clin[]; types: AppointmentType[]; insurers: Insurer[]; availabilities: Avail[]; todayCayman: string; initial: Appointment[]; canEditAll?: boolean; lockedClinicianId?: string | null; myClinicianId?: string | null; defaultWho?: string | null; origin?: string | null; hoursHref?: string | null; connectionsHref?: string | null; connectionsLabel?: string; connectionsIcon?: string; statsHref?: string | null; intakeHref?: string | null; linksHref?: string | null; setupHref?: string | null; servicesHref?: string | null; waitlistHref?: string | null; insightsHref?: string | null; bookingRulesHref?: string | null; intakeForms?: { key: string; label: string }[];
 }) {
   // Who can edit what: everyone (admin/owner/Donnet) or only your own bookings.
-  const canEdit = (a: Appointment) => canEditAll || (!!lockedClinicianId && a.clinicianId === lockedClinicianId);
-  const canCreate = canEditAll || !!lockedClinicianId;
+  // Everyone can see the whole team's calendar; a non-manager can only edit
+  // their OWN appointments (their own id), never a colleague's.
+  const ownId = lockedClinicianId || myClinicianId;
+  const canEdit = (a: Appointment) => canEditAll || (!!ownId && a.clinicianId === ownId);
+  const canCreate = canEditAll || !!ownId;
   const availMap = new Map(availabilities.map((a) => [a.clinicianId, a]));
   // Working intervals (minutes) for a clinician on a date; null = we don't know.
   function workingBlocks(clinId: string, dayStr: string): { s: number; e: number }[] | null {
@@ -95,9 +114,51 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
   const [appts, setAppts] = useState<Appointment[]>(initial);
   const [extBusy, setExtBusy] = useState<{ clinicianId: string; start: string; end: string; title?: string; source?: string }[]>([]);
   const [busyInfo, setBusyInfo] = useState<{ name: string; source: string; when: string; clinicianId: string } | null>(null);
-  const [who, setWho] = useState<string>(lockedClinicianId || "all");
+  // Locked viewers see only themselves; everyone else opens on their own
+  // schedule when provided (defaultWho), but can switch to "All" or a colleague.
+  const [who, setWho] = useState<string>(lockedClinicianId || defaultWho || "all");
   const [viewAppt, setViewAppt] = useState<Appointment | null>(null); // read-only detail
+  const [groupView, setGroupView] = useState<Appointment[] | null>(null); // collapsed-group roster
+  const [intakeFormKey, setIntakeFormKey] = useState<string>(intakeForms[0]?.key || "individual");
+  const [linkEdit, setLinkEdit] = useState(false); // editor: show the video link editable vs read-only
+  const [notifyClient, setNotifyClient] = useState(true); // editor: email the client their confirmation
+  const [actBusy, setActBusy] = useState(false);
+  const [actMsg, setActMsg] = useState("");
   const [moreOpen, setMoreOpen] = useState(false); // mobile "More" tools menu
+  const [phone, setPhone] = useState(false); // taller grid rows on phones
+  const HOUR = phone ? HOUR_PHONE : HOUR_DESKTOP;
+  const [shared, setShared] = useState(false); // "Copied" flash on the Share button
+
+  // The booking page to share. If a single clinician is in focus (locked, or
+  // the filter is set to one person), share their personal page; otherwise the
+  // whole-practice page. Always resolvable so every view has a link to share.
+  const shareTarget = lockedClinicianId || (who !== "all" ? who : null);
+  const bookingUrl = origin ? `${origin}/book${shareTarget ? `?clinician=${shareTarget}` : ""}` : null;
+  function legacyCopy(text: string): boolean {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      return ok;
+    } catch { return false; }
+  }
+  async function shareBooking() {
+    if (!bookingUrl) return;
+    const name = shareTarget ? clinName(shareTarget) : null;
+    const title = name ? `Book with ${name}` : "Book an appointment";
+    try {
+      if (typeof navigator !== "undefined" && navigator.share) {
+        await navigator.share({ title, url: bookingUrl });
+        return;
+      }
+    } catch { /* user dismissed the share sheet, or it's unavailable — fall back to copy */ }
+    let copied = false;
+    try { await navigator.clipboard.writeText(bookingUrl); copied = true; } catch { copied = legacyCopy(bookingUrl); }
+    // Flash "Copied" on success; the full URL is always in the button's tooltip.
+    if (copied) { setShared(true); setTimeout(() => setShared(false), 1800); }
+  }
   // Phase 0 surfacing: does this appointment's client already exist elsewhere?
   const [links, setLinks] = useState<{ billingClient: { id: string; name: string } | null; intake: { count: number; status?: "not_required" | "pending" | "received"; missing?: string[] } } | null>(null);
   async function loadLinks(a: Appointment) {
@@ -171,23 +232,44 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
   // Phones open on Day view — a 7-column week grid is unusable at phone width.
   // Only nudges the initial default; a manual pick of Week/Month afterwards stays.
   useEffect(() => {
-    if (typeof window !== "undefined" && window.matchMedia("(max-width: 640px)").matches) {
-      setView((v) => (v === "week" ? "day" : v));
-    }
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(max-width: 640px)");
+    const apply = () => setPhone(mq.matches);
+    apply();
+    if (mq.matches) setView((v) => (v === "week" ? "day" : v));
+    mq.addEventListener("change", apply);
+    return () => mq.removeEventListener("change", apply);
   }, []);
 
   const typeById = (id: string | null) => types.find((t) => t.id === id) || null;
   const clinName = (id: string) => clinicians.find((c) => c.id === id)?.name || id;
+  // Who created this booking, in plain words. Client self-bookings read as the
+  // client; an Acuity import says so; otherwise it's the staff member (clinician
+  // or admin/owner) who entered it, resolved to their name even if they aren't
+  // on the bookable roster.
+  const bookedByLabel = (a: Appointment) => {
+    if (a.source === "client") return "the client (booked online)";
+    if (a.createdBy === "acuity-import") return "Acuity import";
+    if (!a.createdBy) return "staff";
+    return getClinician(a.createdBy)?.name || clinName(a.createdBy);
+  };
+  // Date + time a booking was made, in Cayman time (consistent with the rest of
+  // the calendar). Falls back to just the date if there's no timestamp.
+  const bookedWhen = (iso: string) => {
+    if (!iso) return "";
+    try { return `${prettyDate(cayDay(iso))} at ${label12(cayMinutes(iso))}`; } catch { return ""; }
+  };
   // Compact label for the calendar filter toggles: drop the title prefix
   // (Dr./Mrs./…) and keep the first name, which reads cleanly on a chip.
   const shortName = (full: string) => full.replace(/^(Dr|Dr\.|Mrs|Mrs\.|Mr|Mr\.|Ms|Ms\.)\s+/i, "").split(/\s+/)[0] || full;
 
   // ---- new / edit ----
   function openNew(date?: string, startMin?: number) {
+    setLinkEdit(false); setNotifyClient(true);
     const t = types[0];
     setErr("");
     setDraft({
-      kind: "appointment", clientName: "", clientEmail: "", clinicianId: lockedClinicianId || (who !== "all" ? who : (clinicians[0]?.id || "")),
+      kind: "appointment", clientName: "", clientEmail: "", clinicianId: canEditAll ? (lockedClinicianId || (who !== "all" ? who : (clinicians[0]?.id || ""))) : (ownId || ""),
       typeId: t?.id || null, mode: t?.mode || "in_person", locationOrLink: "", status: "booked",
       insurancePath: "self_pay", insurerId: null, policyNo: "", notes: "",
       capacity: t?.capacity || 1, attendees: [],
@@ -196,7 +278,7 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
     });
   }
   function openEdit(a: Appointment) {
-    setErr("");
+    setErr(""); setLinkEdit(false); setNotifyClient(true);
     setDraft({ ...a, _date: cayDay(a.startAt), _startMin: cayMinutes(a.startAt), _durMin: Math.round((Date.parse(a.endAt) - Date.parse(a.startAt)) / 60000) });
     loadLinks(a);
   }
@@ -204,7 +286,7 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
   function openBlock(date: string, startMin: number, endMin: number) {
     setErr("");
     setDraft({
-      kind: "block", clientName: "", clientEmail: "", clinicianId: lockedClinicianId || (who !== "all" ? who : (clinicians[0]?.id || "")),
+      kind: "block", clientName: "", clientEmail: "", clinicianId: canEditAll ? (lockedClinicianId || (who !== "all" ? who : (clinicians[0]?.id || ""))) : (ownId || ""),
       typeId: null, mode: "in_person", locationOrLink: "", status: "booked",
       insurancePath: "self_pay", insurerId: null, policyNo: "", notes: "", title: "",
       capacity: 1, attendees: [],
@@ -224,18 +306,28 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
     if (isGroup(draft) && !String(draft.clientName || "").trim()) draft.clientName = typeById(draft.typeId || "")?.name || "Group session";
     if (draft.kind !== "block" && !isGroup(draft) && !String(draft.clientName || "").trim()) { setErr("Who is it for?"); return; }
     if (!draft.clinicianId) { setErr("Pick a clinician."); return; }
-    const startAt = utcFromCay(draft._date!, draft._startMin!);
-    const endAt = utcFromCay(draft._date!, draft._startMin! + (draft._durMin || 50));
+    // A whole-day block over a date range (e.g. vacation): the server makes one
+    // full-day block per day, so start/duration don't apply — just the dates.
+    const isRangeBlock = !draft.id && draft.kind === "block" && !!draft._allDay;
+    if (isRangeBlock && draft._blockThrough && draft._blockThrough < (draft._date || "")) { setErr("The end date is before the start date."); return; }
+    const startAt = isRangeBlock ? utcFromCay(draft._date!, DAY_START * 60) : utcFromCay(draft._date!, draft._startMin!);
+    const endAt = isRangeBlock ? utcFromCay(draft._date!, DAY_END * 60) : utcFromCay(draft._date!, draft._startMin! + (draft._durMin || 50));
     setBusy(true);
     const payload: Record<string, unknown> = { ...draft, startAt, endAt };
-    if (!draft.id && draft._repeatEvery) {
+    if (isRangeBlock) {
+      payload.allDay = true;
+      payload.blockFrom = draft._date;
+      payload.blockThrough = draft._blockThrough || draft._date;
+    } else if (!draft.id && draft._repeatEvery) {
       payload.repeatEveryDays = draft._repeatEvery;
       if (draft._repeatEnds === "date" && draft._repeatUntil) payload.repeatUntil = draft._repeatUntil;
+      // "Ongoing" materialises about a year's worth (the server caps at 52).
+      else if (draft._repeatEnds === "year") payload.repeatCount = Math.min(52, Math.floor(365 / draft._repeatEvery));
       else payload.repeatCount = draft._repeatCount || 1;
     }
-    delete payload._date; delete payload._startMin; delete payload._durMin; delete payload._repeatEvery; delete payload._repeatCount; delete payload._repeatEnds; delete payload._repeatUntil;
+    delete payload._date; delete payload._startMin; delete payload._durMin; delete payload._repeatEvery; delete payload._repeatCount; delete payload._repeatEnds; delete payload._repeatUntil; delete payload._allDay; delete payload._blockThrough;
     const action = draft.id ? "update" : "create";
-    const res = await fetch("/api/scheduling/appointments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, ...payload }) });
+    const res = await fetch("/api/scheduling/appointments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, ...payload, notifyClient }) });
     const data = await res.json().catch(() => ({}));
     setBusy(false);
     if (!res.ok) { setErr(data.error || "Could not save."); return; }
@@ -256,6 +348,47 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
     if (!confirm(`Delete this ${a.kind === "block" ? "block" : "appointment"}? This can't be undone.`)) return;
     await fetch("/api/scheduling/appointments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "delete", id: a.id }) });
     setDraft(null); setViewAppt(null); load();
+  }
+  async function sendIntake(a: Appointment, formKey: string) {
+    setActBusy(true); setActMsg("");
+    try {
+      const res = await fetch("/api/scheduling/intake-send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: a.id, form: formKey }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) setActMsg(data.error || "Could not send the intake form.");
+      else { setActMsg("✓ Intake form sent to the client."); load(); }
+    } catch { setActMsg("Could not send the intake form."); }
+    finally { setActBusy(false); }
+  }
+  async function resendConfirmation(a: Appointment) {
+    setActBusy(true); setActMsg("");
+    try {
+      const res = await fetch("/api/scheduling/appointments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "resendConfirmation", id: a.id }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) setActMsg(data.error || "Could not resend the confirmation.");
+      else { setActMsg(`✓ Confirmation resent to ${data.sentTo || "the client"}.`); load(); }
+    } catch { setActMsg("Could not resend the confirmation."); }
+    finally { setActBusy(false); }
+  }
+  async function regenerateLink(a: Appointment) {
+    if (!confirm("Create a fresh video link on your currently connected account and email it to the client? The old link will stop being the one you host.")) return;
+    setActBusy(true); setActMsg("");
+    try {
+      const res = await fetch("/api/scheduling/appointments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "regenerateLink", id: a.id }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) setActMsg(data.error || "Could not regenerate the link.");
+      else { setActMsg(data.sentTo ? `✓ New link created and emailed to ${data.sentTo}.` : "✓ New link created (no client email on file to send to)."); load(); }
+    } catch { setActMsg("Could not regenerate the link."); }
+    finally { setActBusy(false); }
+  }
+  async function cancelAndRebook(a: Appointment) {
+    if (!confirm("Cancel this appointment and email the client to ask them to rebook?")) return;
+    setActBusy(true); setActMsg("");
+    try {
+      const res = await fetch("/api/scheduling/appointments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "cancelRebook", id: a.id }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { setActMsg(data.error || "Could not cancel."); setActBusy(false); return; }
+      setViewAppt(null); setActMsg(""); load();
+    } catch { setActMsg("Could not cancel."); setActBusy(false); }
   }
   async function removeSeries(a: Appointment) {
     if (!a.seriesId) return;
@@ -295,7 +428,19 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
 
   // ---- lane layout per day (side-by-side for overlaps) ----
   function layout(dayAppts: Appointment[]) {
-    const items = dayAppts.map((a) => ({ a, s: cayMinutes(a.startAt), e: cayMinutes(a.startAt) + Math.round((Date.parse(a.endAt) - Date.parse(a.startAt)) / 60000) })).sort((x, y) => x.s - y.s);
+    // Collapse group bookings — several clients booked into the SAME clinician +
+    // type + exact time slot (e.g. a PEERS class) — into one cell carrying its
+    // members, so the group shows as a single block instead of N narrow lanes.
+    // Each member stays its own appointment (so each is billed individually).
+    const bySlot = new Map<string, Appointment[]>();
+    for (const a of dayAppts) {
+      const key = `${a.clinicianId}|${a.typeId || ""}|${a.startAt}|${a.endAt}`;
+      (bySlot.get(key) || bySlot.set(key, []).get(key)!).push(a);
+    }
+    const items = [...bySlot.values()].map((members) => {
+      const a = members[0];
+      return { a, members, s: cayMinutes(a.startAt), e: cayMinutes(a.startAt) + Math.round((Date.parse(a.endAt) - Date.parse(a.startAt)) / 60000) };
+    }).sort((x, y) => x.s - y.s);
     const lanes: number[] = []; // lane -> end minute
     const placed = items.map((it) => {
       let lane = lanes.findIndex((end) => end <= it.s);
@@ -330,6 +475,11 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
               <button key={v} className={view === v ? "on" : ""} onClick={() => setView(v)}>{v[0].toUpperCase() + v.slice(1)}</button>
             ))}
           </div>
+          {bookingUrl && (
+            <button type="button" className="cal-share" onClick={shareBooking} title={`Share booking link: ${bookingUrl}`}>
+              <ToolIcon name={shared ? "check" : "share"} /><span>{shared ? "Copied" : "Share"}</span>
+            </button>
+          )}
           {canCreate && <button className="cal-new" onClick={() => openNew()}><ToolIcon name="plus" /><span>New</span></button>}
         </div>
 
@@ -373,9 +523,13 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
             <div className={`cal-tools ${moreOpen ? "open" : ""}`} onClick={() => setMoreOpen(false)}>
               {setupHref && <a className="cal-hours cal-setup" href={setupHref}><ToolIcon name="wand" /><span>Set up</span></a>}
               {hoursHref && <a className="cal-hours" href={hoursHref}><ToolIcon name="clock" /><span>My hours</span></a>}
+              {servicesHref && <a className="cal-hours" href={servicesHref}><ToolIcon name="list" /><span>Services</span></a>}
+              {bookingRulesHref && <a className="cal-hours" href={bookingRulesHref}><ToolIcon name="sliders" /><span>Booking rules</span></a>}
               {connectionsHref && <a className="cal-hours" href={connectionsHref}><ToolIcon name={connectionsIcon} /><span>{connectionsLabel}</span></a>}
               {linksHref && <a className="cal-hours" href={linksHref}><ToolIcon name="link" /><span>My link</span></a>}
               {intakeHref && <a className="cal-hours" href={intakeHref}><ToolIcon name="clipboard" /><span>Intake</span></a>}
+              {waitlistHref && <a className="cal-hours" href={waitlistHref}><ToolIcon name="users" /><span>Waitlist</span></a>}
+              {insightsHref && <a className="cal-hours" href={insightsHref}><ToolIcon name="trend" /><span>Insights</span></a>}
               {statsHref && <a className="cal-hours" href={statsHref}><ToolIcon name="chart" /><span>Stats</span></a>}
             </div>
           </div>
@@ -404,7 +558,7 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
                   onClick={() => { setAnchor(day); setView("day"); }}>
                   <div className="cal-mnum">{partsOf(day)[2]}</div>
                   {shown.map((a) => {
-                    const tint = MODE_TINT[a.mode] || MODE_TINT.either;
+                    const tint = isFreeConsult(typeById(a.typeId)?.name) ? FREE_TINT : (MODE_TINT[a.mode] || MODE_TINT.either);
                     return (
                       <div key={a.id} className="cal-mchip" style={{ background: tint.bg, color: tint.fg }}
                         onClick={(ev) => { ev.stopPropagation(); openView(a); }}>
@@ -449,32 +603,50 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
                     const a = Math.min(sel.from, sel.to), b = Math.max(sel.from, sel.to);
                     return <div className="cal-select" style={{ top: ((a - DAY_START * 60) / 60) * HOUR, height: ((b - a) / 60) * HOUR }}>{label12(a)}-{label12(b)}</div>;
                   })()}
-                  {placed.map(({ a, s, e, lane, laneCount }) => {
+                  {placed.map(({ a, members, s, e, lane, laneCount }) => {
                     const t = typeById(a.typeId);
-                    const top = ((s - DAY_START * 60) / 60) * HOUR;
-                    const height = Math.max(18, ((e - s) / 60) * HOUR - 2);
-                    const width = 100 / laneCount, left = lane * width;
                     const isBlock = a.kind === "block";
-                    const tint = MODE_TINT[a.mode] || MODE_TINT.either;
+                    // A whole-day block (e.g. vacation) spans 00:00–23:59; clamp it
+                    // to the visible 8am–8pm window so it renders as a clean
+                    // full-column bar instead of overflowing the grid.
+                    const vs = isBlock ? Math.max(s, DAY_START * 60) : s;
+                    const ve = isBlock ? Math.min(e, DAY_END * 60) : e;
+                    const top = ((vs - DAY_START * 60) / 60) * HOUR;
+                    const height = Math.max(18, ((ve - vs) / 60) * HOUR - 2);
+                    const width = 100 / laneCount, left = lane * width;
+                    const isGroup = members.length > 1; // several clients in one slot
+                    const tint = isFreeConsult(t?.name) ? FREE_TINT : (MODE_TINT[a.mode] || MODE_TINT.either);
                     // Acuity-style label: "Client: Service - Format", then the time range.
                     const service = a.capacity > 1 ? `${t?.name || "Group"} (${(a.attendees || []).length}/${a.capacity})` : (t?.name || "");
                     const title = [service, CAL_MODE_LABEL[a.mode]].filter(Boolean).join(" - ");
-                    const timeRange = `${label12(s)}-${label12(e)}`;
+                    // A block covering the whole visible day reads as "All day"
+                    // rather than a literal 12am–11:59pm range.
+                    const allDayBlock = isBlock && s <= DAY_START * 60 && e >= DAY_END * 60;
+                    const timeRange = allDayBlock ? "All day" : `${label12(s)}-${label12(e)}`;
                     const style = { top, height, left: `${left}%`, width: `calc(${width}% - 3px)`,
                       ...(isBlock ? {} : { background: tint.bg, borderLeftColor: tint.bar, color: tint.fg }) };
                     return (
-                      <div key={a.id} className={`cal-appt st-${a.status}${isBlock ? " cal-appt-block" : ""}`} style={style}
-                        draggable={canEdit(a)} onDragStart={(ev) => { if (!canEdit(a)) return; ev.dataTransfer.setData("text/plain", a.id); ev.dataTransfer.effectAllowed = "move"; }}
-                        onClick={(ev) => { ev.stopPropagation(); openView(a); }}>
+                      <div key={isGroup ? `grp-${a.startAt}-${a.typeId}` : a.id} className={`cal-appt st-${a.status}${isBlock ? " cal-appt-block" : ""}${isGroup ? " cal-appt-grp" : ""}`} style={style}
+                        draggable={!isGroup && canEdit(a)} onDragStart={(ev) => { if (isGroup || !canEdit(a)) return; ev.dataTransfer.setData("text/plain", a.id); ev.dataTransfer.effectAllowed = "move"; }}
+                        onClick={(ev) => { ev.stopPropagation(); if (isGroup) setGroupView(members); else openView(a); }}>
                         {isBlock ? (
                           <>
                             <div className="cal-appt-n">Unavailable{a.title ? `: ${a.title}` : ""}</div>
                             <div className="cal-appt-m">{timeRange}</div>
                           </>
+                        ) : isGroup ? (
+                          <>
+                            <div className="cal-appt-n"><b>{cleanTypeName(t?.name) || "Group"}</b></div>
+                            <div className="cal-appt-type">{members.length} {members.length === 1 ? "person" : "people"}</div>
+                            <div className="cal-appt-sub">{CAL_MODE_LABEL[a.mode]}</div>
+                            <div className="cal-appt-m">{timeRange}{who === "all" ? ` · ${clinName(a.clinicianId).split(" ").slice(-1)}` : ""}</div>
+                          </>
                         ) : (
                           <>
                             {a.intakeStatus === "pending" && <span className="cal-intake" title="Intake outstanding" />}
-                            <div className="cal-appt-n"><b>{a.clientName || service || "Appointment"}</b>{title ? `: ${title}` : ""}</div>
+                            <div className="cal-appt-n"><b>{a.clientName || "Appointment"}</b></div>
+                            <div className="cal-appt-type">{cleanTypeName(t?.name) || service || "Appointment"}</div>
+                            <div className="cal-appt-sub">{CAL_MODE_LABEL[a.mode]}</div>
                             <div className="cal-appt-m">{a.seriesId ? "↻ " : ""}{timeRange}{who === "all" ? ` · ${clinName(a.clinicianId).split(" ").slice(-1)}` : ""}</div>
                           </>
                         )}
@@ -544,7 +716,7 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
                     <label className="cal-f grow"><span>Client name</span><input value={draft.clientName || ""} onChange={(e) => setDraft({ ...draft, clientName: e.target.value })} placeholder="Full name" autoFocus /></label>
                     <label className="cal-f grow"><span>Client email</span><input value={draft.clientEmail || ""} onChange={(e) => setDraft({ ...draft, clientEmail: e.target.value })} placeholder="for confirmation & reminders" /></label>
                   </>}
-                  <label className="cal-f"><span>Appointment type</span>
+                  <label className="cal-f grow"><span>Appointment type</span>
                     <select value={draft.typeId || ""} onChange={(e) => pickType(e.target.value)}>
                       {types.length === 0 && <option value="">No types yet</option>}
                       {Array.from(new Map(types.map((t) => [t.category || "Other", true])).keys()).map((cat) => (
@@ -565,14 +737,28 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
                     {clinicians.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                   </select>
                 ) : (
-                  <input value={clinName(draft.clinicianId || lockedClinicianId || "")} readOnly disabled />
+                  <input value={clinName(draft.clinicianId || ownId || "")} readOnly disabled />
                 )}
               </label>
-              <label className="cal-f"><span>Date</span><input type="date" value={draft._date || ""} onChange={(e) => setDraft({ ...draft, _date: e.target.value })} /></label>
-              <label className="cal-f"><span>Start</span><input type="time" value={hhmm(draft._startMin || 540)} onChange={(e) => { const [h, m] = e.target.value.split(":").map(Number); setDraft({ ...draft, _startMin: h * 60 + m }); }} /></label>
-              <label className="cal-f"><span>Duration (min)</span><input type="number" min={5} step={5} value={draft._durMin || 50} onChange={(e) => setDraft({ ...draft, _durMin: Number(e.target.value) })} /></label>
+              {draft.kind === "block" && !draft.id && (
+                <label className="cal-f"><span>Length</span>
+                  <select value={draft._allDay ? "allday" : "hours"} onChange={(e) => setDraft({ ...draft, _allDay: e.target.value === "allday" })}>
+                    <option value="hours">Part of the day</option>
+                    <option value="allday">Whole day(s)</option>
+                  </select>
+                </label>
+              )}
+              <label className="cal-f"><span>{draft.kind === "block" && draft._allDay ? "From" : "Date"}</span><input type="date" value={draft._date || ""} onChange={(e) => setDraft({ ...draft, _date: e.target.value })} /></label>
+              {draft.kind === "block" && draft._allDay ? (
+                <label className="cal-f"><span>To</span><input type="date" value={draft._blockThrough || draft._date || ""} min={draft._date} onChange={(e) => setDraft({ ...draft, _blockThrough: e.target.value })} /></label>
+              ) : (
+                <>
+                  <label className="cal-f"><span>Start</span><input type="time" value={hhmm(draft._startMin || 540)} onChange={(e) => { const [h, m] = e.target.value.split(":").map(Number); setDraft({ ...draft, _startMin: h * 60 + m }); }} /></label>
+                  <label className="cal-f"><span>Duration (min)</span><input type="number" min={5} step={5} value={draft._durMin || 50} onChange={(e) => setDraft({ ...draft, _durMin: Number(e.target.value) })} /></label>
+                </>
+              )}
 
-              {!draft.id && draft.kind !== "block" && (
+              {!draft.id && !(draft.kind === "block" && draft._allDay) && (
                 <>
                   <label className="cal-f"><span>Repeat</span>
                     <select value={draft._repeatEvery || 0} onChange={(e) => setDraft({ ...draft, _repeatEvery: Number(e.target.value) })}>
@@ -584,13 +770,14 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
                   </label>
                   {!!draft._repeatEvery && (
                     <label className="cal-f"><span>Ends</span>
-                      <select value={draft._repeatEnds || "count"} onChange={(e) => setDraft({ ...draft, _repeatEnds: e.target.value as "count" | "date" })}>
-                        <option value="count">After a number of sessions</option>
+                      <select value={draft._repeatEnds || "count"} onChange={(e) => setDraft({ ...draft, _repeatEnds: e.target.value as "count" | "date" | "year" })}>
+                        <option value="count">After a set number of times</option>
                         <option value="date">On a date</option>
+                        <option value="year">Ongoing (about a year)</option>
                       </select>
                     </label>
                   )}
-                  {!!draft._repeatEvery && (draft._repeatEnds || "count") === "count" && <label className="cal-f"><span>Occurrences</span><input type="number" min={2} max={52} value={draft._repeatCount || 4} onChange={(e) => setDraft({ ...draft, _repeatCount: Number(e.target.value) })} /></label>}
+                  {!!draft._repeatEvery && (draft._repeatEnds || "count") === "count" && <label className="cal-f"><span>How many</span><input type="number" min={2} max={52} value={draft._repeatCount || 4} onChange={(e) => setDraft({ ...draft, _repeatCount: Number(e.target.value) })} /></label>}
                   {!!draft._repeatEvery && draft._repeatEnds === "date" && <label className="cal-f"><span>Until</span><input type="date" value={draft._repeatUntil || ""} min={draft._date} onChange={(e) => setDraft({ ...draft, _repeatUntil: e.target.value })} /></label>}
                 </>
               )}
@@ -602,7 +789,27 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
                       {(["in_person", "virtual", "either"] as AppointmentMode[]).map((m) => <option key={m} value={m}>{MODE_LABEL[m]}</option>)}
                     </select>
                   </label>
-                  <label className="cal-f grow"><span>{draft.mode === "virtual" ? "Video link (optional)" : "Room / location"}</span><input value={draft.locationOrLink || ""} onChange={(e) => setDraft({ ...draft, locationOrLink: e.target.value })} placeholder={draft.mode === "virtual" ? "Leave blank to auto-create a Zoom/Meet link" : "Room"} /></label>
+                  {/* Clinicians each have their own office, so no room field for
+                      in-person. Virtual appointments show a video-link field (auto
+                      created on save when left blank). */}
+                  {draft.mode !== "in_person" && (
+                    <div className="cal-f grow"><span>Video link</span>
+                      {draft.locationOrLink && !linkEdit ? (
+                        <div className="cal-linkbox">
+                          {/^https?:\/\//.test(draft.locationOrLink)
+                            ? <a className="cal-linktext" href={draft.locationOrLink} target="_blank" rel="noopener noreferrer" title={draft.locationOrLink}>{draft.locationOrLink}</a>
+                            : <span className="cal-linktext">{draft.locationOrLink}</span>}
+                          <button type="button" className="cal-linkbtn" onClick={() => { try { navigator.clipboard?.writeText(draft.locationOrLink || ""); } catch { /* ignore */ } }}>Copy</button>
+                          <button type="button" className="cal-linkbtn" onClick={() => setLinkEdit(true)}>Replace</button>
+                        </div>
+                      ) : (
+                        <>
+                          <input value={draft.locationOrLink || ""} onChange={(e) => setDraft({ ...draft, locationOrLink: e.target.value })} placeholder="Leave blank to auto-create a Zoom/Meet link" />
+                          {draft.locationOrLink && linkEdit && <button type="button" className="cal-linkbtn" style={{ marginTop: 6, alignSelf: "flex-start" }} onClick={() => setLinkEdit(false)}>Done</button>}
+                        </>
+                      )}
+                    </div>
+                  )}
                   <label className="cal-f"><span>Payment path</span>
                     <select value={draft.insurancePath || "self_pay"} onChange={(e) => setDraft({ ...draft, insurancePath: e.target.value as "self_pay" | "insurance" })}>
                       <option value="self_pay">Self-pay</option><option value="insurance">Insurance</option>
@@ -669,6 +876,13 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
               return outside ? <p className="cal-warn">Outside {clinName(draft.clinicianId)}&apos;s set hours for that day. You can still book it.</p> : null;
             })()}
 
+            {draft.kind !== "block" && (
+              <label className="cal-notify">
+                <input type="checkbox" checked={notifyClient} onChange={(e) => setNotifyClient(e.target.checked)} />
+                <span>{draft.id ? "Email the client if the time changed" : "Email the client their confirmation (and intake, if any)"}</span>
+              </label>
+            )}
+
             <div className="cal-actions">
               {draft.id ? <button className="cal-btn del" onClick={() => remove(draft as Appointment)}>Delete</button> : <span />}
               <span className="cal-sp" />
@@ -678,6 +892,35 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
           </div>
         </div>
       )}
+
+      {groupView && groupView.length > 0 && (() => {
+        const g = groupView; const a0 = g[0]; const t = typeById(a0.typeId);
+        const s = cayMinutes(a0.startAt);
+        const dur = Math.round((Date.parse(a0.endAt) - Date.parse(a0.startAt)) / 60000);
+        return (
+          <div className="cal-modal" onClick={() => setGroupView(null)}>
+            <div className="cal-sheet cvr" onClick={(e) => e.stopPropagation()}>
+              <div className="cvr-head"><button className="cvr-hbtn" onClick={() => setGroupView(null)}>Close</button></div>
+              <div className="cvr-title">
+                <strong>{t?.name || "Group session"}</strong>
+                <span>{prettyDate(cayDay(a0.startAt))} · {label12(s)}-{label12(s + dur)} · {CAL_MODE_LABEL[a0.mode]}</span>
+              </div>
+              <div className="cvr-sec">
+                <div className="cvr-sec-h">{g.length} {g.length === 1 ? "person" : "people"} booked</div>
+                <div className="cal-grouplist">
+                  {g.slice().sort((x, y) => (x.clientName || "").localeCompare(y.clientName || "")).map((m) => (
+                    <button key={m.id} type="button" className="cal-groupitem" onClick={() => { setGroupView(null); openView(m); }}>
+                      <span className="cal-groupname">{m.clientName || "(no name)"}</span>
+                      <span className="cal-groupgo">{m.billingSessionId ? "✓ logged" : "View / log →"}</span>
+                    </button>
+                  ))}
+                </div>
+                <p className="cvr-sub" style={{ marginTop: 8 }}>Tap a person to see their appointment and log their session individually.</p>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {viewAppt && (() => {
         const a = viewAppt; const t = typeById(a.typeId); const s = cayMinutes(a.startAt);
@@ -713,30 +956,51 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
                   : <a className="cal-logsession" style={{ margin: "2px 0 8px" }} href={`/billing/sessions/new?fromAppt=${a.id}`}><ToolIcon name="clipboard" /><span>Log this session</span></a>
               )}
 
+              {!isBlock && editable && a.status !== "cancelled" && (
+                <div className="cvr-actrow">
+                  <div className="cvr-actgroup">
+                    <select className="cvr-actsel" value={intakeFormKey} onChange={(e) => setIntakeFormKey(e.target.value)} disabled={actBusy}>
+                      {intakeForms.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
+                    </select>
+                    <button type="button" className="cvr-actbtn" disabled={actBusy || !a.clientEmail} onClick={() => sendIntake(a, intakeFormKey)} title={a.clientEmail ? "" : "No client email on file"}>Send intake form</button>
+                  </div>
+                  <button type="button" className="cvr-actbtn" disabled={actBusy || !a.clientEmail} onClick={() => resendConfirmation(a)} title={a.clientEmail ? "Email the client their booking confirmation again" : "No client email on file"}>Resend confirmation</button>
+                  {a.mode === "virtual" && /^https?:\/\//.test(a.locationOrLink || "") && (
+                    <button type="button" className="cvr-actbtn" disabled={actBusy} onClick={() => regenerateLink(a)} title="Replace the video link with a fresh one on your connected account, then email the client">Regenerate video link</button>
+                  )}
+                  <button type="button" className="cvr-actbtn warn" disabled={actBusy} onClick={() => cancelAndRebook(a)}>Cancel &amp; ask to rebook</button>
+                </div>
+              )}
+              {actMsg && <p className="cvr-actmsg">{actMsg}</p>}
+
               {isBlock ? (
                 <div className="cvr-sec">
                   <div className="cvr-sec-h">Unavailable</div>
                   <Row k="Clinician" v={clinName(a.clinicianId)} />
                   {a.notes && <Row k="Note" v={a.notes} />}
+                  <Row k="Added by" v={bookedByLabel(a)} />
+                  {a.createdAt && <Row k="Added on" v={bookedWhen(a.createdAt)} />}
                 </div>
               ) : (
                 <>
-                  <div className="cvr-sec">
-                    <div className="cvr-sec-h">Location</div>
-                    {a.mode === "virtual" ? (
-                      <>
-                        <div className="cvr-line">{a.locationOrLink && /^https?:\/\//.test(a.locationOrLink)
-                          ? <a href={a.locationOrLink} target="_blank" rel="noopener noreferrer">Join video link</a>
-                          : "Online"}</div>
-                        <div className="cvr-sub">This session is held over video.</div>
-                      </>
-                    ) : (
-                      <>
-                        <div className="cvr-line">{a.locationOrLink || "Demo Practice"}</div>
-                        <div className="cvr-sub">This location comes from the calendar settings.</div>
-                      </>
-                    )}
-                  </div>
+                  {/* Clinicians use their own offices, so no room for in-person;
+                      only virtual sessions show a (shareable) video link. */}
+                  {a.mode === "virtual" && (
+                    <div className="cvr-sec">
+                      <div className="cvr-sec-h">Video link</div>
+                      {a.locationOrLink && /^https?:\/\//.test(a.locationOrLink) ? (
+                        <>
+                          <div className="cal-linkbox">
+                            <a className="cal-linktext" href={a.locationOrLink} target="_blank" rel="noopener noreferrer" title={a.locationOrLink}>{a.locationOrLink}</a>
+                            <button type="button" className="cal-linkbtn" onClick={() => { try { navigator.clipboard?.writeText(a.locationOrLink); } catch { /* ignore */ } }}>Copy</button>
+                          </div>
+                          <div className="cvr-sub">Share this link with the client.</div>
+                        </>
+                      ) : (
+                        <div className="cvr-sub">Online — a video link will be created when you save, or add one via Edit.</div>
+                      )}
+                    </div>
+                  )}
 
                   <div className="cvr-sec">
                     <div className="cvr-sec-h">Client</div>
@@ -760,6 +1024,8 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
                     <Row k="Status" v={STATUS.find((x) => x.key === a.status)?.label || a.status} />
                     <Row k="Payment" v={a.insurancePath === "insurance" ? `Insurance${a.insurerId ? " · " + (insurers.find((i) => i.id === a.insurerId)?.name || "") : ""}` : "Self-pay"} />
                     {a.capacity > 1 && <Row k="Seats" v={`${(a.attendees || []).length} of ${a.capacity}`} />}
+                    <Row k="Booked by" v={bookedByLabel(a)} />
+                    {a.createdAt && <Row k="Booked on" v={bookedWhen(a.createdAt)} />}
                   </div>
 
                   <div className="cvr-sec">
@@ -767,10 +1033,10 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
                     <div className={a.notes ? "cvr-line" : "cvr-line muted"}>{a.notes || "No notes"}</div>
                   </div>
 
-                  {(a.answers || []).length > 0 && (
+                  {(a.answers || []).filter((ans) => !ans.questionId.startsWith("_mkt")).length > 0 && (
                     <div className="cvr-sec">
                       <div className="cvr-sec-h">Booking answers</div>
-                      {(a.answers || []).map((ans, i) => <div key={i} className="cvr-att-row"><b>{ans.label}:</b> {ans.value}</div>)}
+                      {(a.answers || []).filter((ans) => !ans.questionId.startsWith("_mkt")).map((ans, i) => <div key={i} className="cvr-att-row"><b>{ans.label}:</b> {ans.value}</div>)}
                     </div>
                   )}
 

@@ -2,9 +2,10 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getBillingUser } from "@/lib/billingRole";
 import { listInsurers, listCptCodes, listSessions, cptVariantList } from "@/lib/billing";
-import { listClients } from "@/lib/clients";
+import { listClients, listAllClients } from "@/lib/clients";
+import { benefitRemaining } from "@/lib/billingCalc";
 import { caymanToday } from "@/lib/caymanTime";
-import { getAppointment, listAppointmentTypes } from "@/lib/scheduling";
+import { getAppointment, listAppointments, listAppointmentTypes } from "@/lib/scheduling";
 import SessionForm from "@/components/billing/SessionForm";
 
 export const dynamic = "force-dynamic";
@@ -15,13 +16,25 @@ export default async function NewSessionPage({ searchParams }: { searchParams: P
   const user = await getBillingUser();
   if (!user) redirect("/login?next=/billing/sessions/new");
 
-  const [insurers, cptCodes, mySessions, roster] = await Promise.all([
+  const [insurers, cptCodes, allSessions, roster, allClients] = await Promise.all([
     listInsurers(),
     listCptCodes(),
-    listSessions({ clinicianId: user.clinician.id }),
+    listSessions(),
     listClients(user.clinician.id),
+    listAllClients(),
   ]);
-  const activeInsurers = insurers.filter((i) => i.active).map((i) => ({ id: i.id, name: i.name, copayType: i.copayType, copayRate: i.copayRate }));
+  const mySessions = allSessions.filter((s) => s.clinicianId === user.clinician.id);
+  const activeInsurers = insurers.filter((i) => i.active).map((i) => ({ id: i.id, name: i.name, copayType: i.copayType, copayRate: i.copayRate, benefitRunOut: i.benefitRunOut }));
+
+  // Each client's remaining annual insurance benefit (pool − what this year's insured
+  // visits across the practice have drawn down). Reuses benefitRemaining/benefitUsed —
+  // no separate stored balance. Lets the form auto-fill a benefit-aware co-pay.
+  const remainingByClient = new Map<string, number>();
+  for (const cl of allClients) {
+    const ben = cl.profile.benefit;
+    if (!ben) continue;
+    remainingByClient.set(cl.id, benefitRemaining(ben.amount, allSessions.filter((s) => s.clientId === cl.id), ben.year));
+  }
   const activeCpt = cptCodes.filter((c) => c.active).map((c) => { const vs = cptVariantList(c); return { code: c.code, description: c.description, fee: c.fee ?? 0, hrs: c.hrs ?? 1, variants: vs }; });
 
   // Distinct clients this clinician has seen before, most recent first, with the
@@ -47,7 +60,9 @@ export default async function NewSessionPage({ searchParams }: { searchParams: P
     if (prev) { if (!prev.id) prev.id = c.id; prev.referralEnd = c.profile.referral?.endDate ?? null; }
     else seen.set(key, { id: c.id, first, last, insurerId: c.insurerId, lastVisit: "", visits: 0, referralEnd: c.profile.referral?.endDate ?? null });
   }
-  const clients = [...seen.values()].sort((a, b) => `${a.last} ${a.first}`.localeCompare(`${b.last} ${b.first}`));
+  const clients = [...seen.values()]
+    .sort((a, b) => `${a.last} ${a.first}`.localeCompare(`${b.last} ${b.first}`))
+    .map((c) => ({ ...c, remainingBenefit: c.id ? remainingByClient.get(c.id) : undefined }));
 
   // Which codes this clinician actually reaches for. Practice-wide only 5 of the
   // 39 codes have ever been used, so leading with their own habits beats a wall
@@ -66,11 +81,22 @@ export default async function NewSessionPage({ searchParams }: { searchParams: P
   // Arrived from a scheduled appointment ("Log this session"): pre-fill from it
   // so the clinician confirms instead of retyping, and link back on save.
   const sp = await searchParams;
-  let prefill: undefined | { appointmentId: string; first: string; last: string; dob?: string; clientId?: string | null; returning?: boolean; insurerId?: string | null; date?: string; notes?: string; codes?: string[]; serviceName?: string };
+  let prefill: undefined | { appointmentId: string; first: string; last: string; dob?: string; clientId?: string | null; returning?: boolean; insurerId?: string | null; date?: string; notes?: string; codes?: string[]; serviceName?: string; nextApptId?: string | null };
   if (sp.fromAppt) {
     const appt = await getAppointment(sp.fromAppt);
     if (appt && appt.kind === "appointment" && appt.billingSessionId) redirect("/schedule"); // already logged
     if (appt && appt.kind === "appointment") {
+      // The next visit to log: same clinician, same Cayman day, ordered by
+      // start time (ties broken by id so same-slot PEERS siblings each get a
+      // turn), skipping anything cancelled or already logged. Powers the
+      // "Save & next appointment" button so the clinician walks the day in order.
+      const cayDay = cayDate(appt.startAt);
+      const curKey = `${appt.startAt}|${appt.id}`;
+      const dayAppts = await listAppointments({ clinicianId: appt.clinicianId });
+      const nextApptId = dayAppts
+        .filter((a) => a.kind === "appointment" && a.status !== "cancelled" && !a.billingSessionId && cayDate(a.startAt) === cayDay)
+        .sort((a, b) => a.startAt.localeCompare(b.startAt) || a.id.localeCompare(b.id))
+        .find((a) => `${a.startAt}|${a.id}` > curKey)?.id ?? null;
       const type = (await listAppointmentTypes()).find((t) => t.id === appt.typeId);
       const parts = appt.clientName.trim().split(/\s+/);
       const first = parts.length > 1 ? parts.slice(0, -1).join(" ") : (parts[0] || appt.clientName);
@@ -88,6 +114,7 @@ export default async function NewSessionPage({ searchParams }: { searchParams: P
         notes: appt.notes || "",
         codes: type?.baselineCptCodes ?? [],
         serviceName: type?.name,
+        nextApptId,
       };
     }
   }
@@ -101,7 +128,7 @@ export default async function NewSessionPage({ searchParams }: { searchParams: P
           ? `${prefill.serviceName || "Session"} with ${prefill.first} ${prefill.last}${prefill.returning ? " (returning client)" : " (new client)"}. Check the details and save — it goes to the biller.`
           : `Logged as ${user.clinician.name}. Pick the service code(s) and the money fills in.`}</p>
       </div>
-      <SessionForm insurers={activeInsurers} cptCodes={activeCpt} clients={clients} usualCodes={usualCodes} alreadyLogged={alreadyLogged} today={today} prefill={prefill} />
+      <SessionForm key={prefill?.appointmentId ?? "manual"} insurers={activeInsurers} cptCodes={activeCpt} clients={clients} usualCodes={usualCodes} alreadyLogged={alreadyLogged} today={today} prefill={prefill} />
     </>
   );
 }
