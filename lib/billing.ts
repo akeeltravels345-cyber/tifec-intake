@@ -545,6 +545,55 @@ export async function savePracticeConfig(cfg: PracticeConfig): Promise<PracticeC
   return cfg;
 }
 
+// ===================== Custom diagnoses (biller-added ICD-10) ===============
+// The built-in ICD-10 library (lib/icd10.ts) is fixed. These are extra diagnoses
+// the practice adds themselves (e.g. a code a payer requires that isn't in the
+// library). Stored as one JSON blob in billing_config so no migration is needed,
+// and merged into the diagnosis picker alongside the built-in codes.
+export interface CustomDiagnosis {
+  code: string;
+  description: string;
+  category: string;
+  addedBy?: string;
+  addedAt?: string;
+}
+const DX_FILE = "billing-diagnoses.local.json";
+
+export async function listCustomDiagnoses(): Promise<CustomDiagnosis[]> {
+  if (usePostgres) {
+    const sql = await pg();
+    const rows = (await sql`SELECT value FROM billing_config WHERE key = 'custom_diagnoses'`) as { value: unknown }[];
+    if (rows.length && rows[0].value) {
+      const v = (typeof rows[0].value === "string" ? JSON.parse(rows[0].value) : rows[0].value) as CustomDiagnosis[];
+      return Array.isArray(v) ? v : [];
+    }
+    return [];
+  }
+  return readJson<CustomDiagnosis[]>(DX_FILE, []);
+}
+
+async function saveCustomDiagnoses(list: CustomDiagnosis[]): Promise<void> {
+  if (usePostgres) {
+    const sql = await pg();
+    await sql`
+      INSERT INTO billing_config (key, value) VALUES ('custom_diagnoses', ${JSON.stringify(list)}::jsonb)
+      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+    return;
+  }
+  writeJson(DX_FILE, list);
+}
+
+/** Add one custom diagnosis. Returns the full custom list. Idempotent on code
+ *  (a code already present — in the custom list — is left as-is, not duplicated). */
+export async function addCustomDiagnosis(dx: CustomDiagnosis): Promise<CustomDiagnosis[]> {
+  const code = dx.code.trim().toUpperCase();
+  const all = await listCustomDiagnoses();
+  if (all.some((d) => d.code.trim().toUpperCase() === code)) return all;
+  const next = [...all, { ...dx, code, description: dx.description.trim(), category: (dx.category || "").trim() || "Other / Custom" }];
+  await saveCustomDiagnoses(next);
+  return next;
+}
+
 export const runningExpensesTotal = (cfg: PracticeConfig): number =>
   Math.round(cfg.runningExpenses.reduce((t, e) => t + (e.amount || 0), 0) * 100) / 100;
 

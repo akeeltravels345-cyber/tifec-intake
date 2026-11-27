@@ -4651,9 +4651,28 @@ body:has(.pt) .sitefoot { display: none; }
 .biz .icd-opt-code { font: 700 12.5px "IBM Plex Mono", monospace; color: var(--indigo); letter-spacing: .01em; }
 .biz .icd-opt-desc { font-size: 13.5px; color: var(--ink); line-height: 1.35; }
 .biz .icd-opt-cat { font-size: 10.5px; color: var(--faint); text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
-.biz .icd-empty { padding: 14px 12px; font-size: 13.5px; color: var(--muted); text-align: center; }
+.biz .icd-empty { padding: 14px 12px; font-size: 13.5px; color: var(--muted); text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .biz .icd-hint { margin: 0; font-size: 12px; color: var(--faint); }
 @media (max-width: 560px) { .biz .icd-opt { grid-template-columns: 64px 1fr; } .biz .icd-opt-cat { display: none; } }
+
+/* "Add a new diagnosis" affordance + inline form */
+.biz .icd-addnew { border: 1px dashed var(--indigo); background: none; color: var(--indigo); cursor: pointer; font: 600 12.5px "Open Sans"; padding: 8px 12px; border-radius: 8px; width: 100%; text-align: center; }
+.biz .icd-addnew:hover { background: var(--panel); }
+.biz .icd-addnew.in-list { margin-top: 4px; border-style: dashed; }
+.biz .icd-addform { margin-top: 10px; border: 1px solid var(--edge); background: var(--surface); border-radius: 12px; padding: 14px; }
+.biz .icd-addhead { font: 700 11px "Open Sans"; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); margin-bottom: 10px; }
+.biz .icd-addrow { display: flex; gap: 10px; flex-wrap: wrap; }
+.biz .icd-addlab { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+.biz .icd-addlab.grow { flex: 1 1 220px; }
+.biz .icd-addlab > span { font-size: 11.5px; color: var(--muted); font-weight: 600; }
+.biz .icd-addin { border: 1px solid var(--edge); border-radius: 8px; padding: 8px 10px; font-size: 13.5px; background: var(--card); color: var(--ink); }
+.biz .icd-addin.code { font-family: "IBM Plex Mono", monospace; width: 130px; text-transform: uppercase; }
+.biz .icd-addin:focus { outline: none; border-color: var(--indigo); }
+.biz .icd-addbtns { display: flex; gap: 8px; margin-top: 2px; }
+.biz .icd-addsave { border: 0; background: var(--indigo); color: #fff; font: 600 13px "Open Sans"; padding: 8px 16px; border-radius: 8px; cursor: pointer; }
+.biz .icd-addsave:disabled { opacity: .6; cursor: default; }
+.biz .icd-addcancel { border: 1px solid var(--edge); background: none; color: var(--muted); font: 600 13px "Open Sans"; padding: 8px 14px; border-radius: 8px; cursor: pointer; }
+.biz .icd-addnote { margin: 10px 0 0; font-size: 11.5px; color: var(--faint); line-height: 1.4; }
 
 /* ICD-10 diagnosis change log + errors */
 .biz .icd-err { color: #b3261e; font-size: 12.5px; margin: 8px 0 0; }
