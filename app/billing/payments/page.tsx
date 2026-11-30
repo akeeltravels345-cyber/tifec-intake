@@ -85,6 +85,19 @@ export default async function BillingQueuePage() {
   const awaiting = insured.filter((s) => !insuranceSettled(s) && !!s.billedDate).map(toClaim).sort((a, b) => b.age - a.age);
   const selfPayClaims = selfOwing.sort((a, b) => b.age - a.age); // self-pay balances owed by clients — their own tab
 
+  // Duplicate guard: an open insured claim whose client ALREADY has a collected
+  // (settled) insured claim on the same date of service is almost always a
+  // double-logged or re-imported twin — the kind that makes the queue show a date
+  // as "pending" while the client profile shows the same date already paid. Flag
+  // it (hedged) so the biller can open the client and remove the stray, instead of
+  // silently chasing a payment that's already in.
+  const collectedDosByClient = new Set(
+    insured.filter((s) => insuranceSettled(s) && s.clientId).map((s) => `${s.clientId}|${s.dateOfService}`),
+  );
+  const flagDup = (c: Claim) => { if (c.clientId && c.insurerId !== "self" && collectedDosByClient.has(`${c.clientId}|${c.dos}`)) c.dupCollected = true; return c; };
+  toBill.forEach(flagDup);
+  awaiting.forEach(flagDup);
+
   const settled = insured.filter(insuranceSettled);
   // PAID = the insurer actually paid (no adjustment). Cash = the collected amount.
   const paidInFull = settled.filter((s) => !s.insuranceDisposition);

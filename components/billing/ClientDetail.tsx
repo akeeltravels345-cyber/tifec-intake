@@ -42,6 +42,38 @@ const STAGE: Record<Activity["stage"], { label: string; cls: string }> = {
   writedown: { label: "Write-down", cls: "paid" },
 };
 
+/** The biller's short note on a date of service, editable inline from the client
+ *  profile on ANY visit, whatever its status (to bill, awaiting, collected). It's
+ *  the same note shown in the billing queue. Billers/owners edit it; everyone else
+ *  sees it read-only (the ⚑ flag). Empty reads as a quiet "+ note". */
+function DosNote({ note, canEdit, onSave }: { note: string; canEdit: boolean; onSave: (v: string) => void }) {
+  const [editing, setEditing] = useState(false);
+  if (!canEdit) return note ? <BillNoteFlag note={note} /> : null;
+  if (editing) {
+    return (
+      <input
+        className="cd-dosnote-input ls-in"
+        autoFocus
+        maxLength={40}
+        defaultValue={note}
+        placeholder="Short note (max 40)…"
+        onBlur={(e) => { const v = e.target.value.trim(); if (v !== note) onSave(v); setEditing(false); }}
+        onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); else if (e.key === "Escape") setEditing(false); }}
+      />
+    );
+  }
+  return (
+    <button
+      type="button"
+      className={`cd-dosnote ${note ? "filled" : "empty"}`}
+      onClick={() => setEditing(true)}
+      title={note ? `${note} — click to edit. Clinicians see this note too.` : "Add a short note on this visit (e.g. why it isn't paid yet). Clinicians see it too."}
+    >
+      {note ? <><span aria-hidden="true">⚑</span> <span className="cd-dosnote-text">{note}</span></> : <span className="cd-dosnote-add">+ note</span>}
+    </button>
+  );
+}
+
 export default function ClientDetail({
   id, first, last, insurerId, profile, seenBy, insurers, clinicians = [], activity, benefit = null, canEdit, canDelete = false, today = "", intakeForms = [], currentUserId = "", currentUserRole = "clinician", cptCodes = [], history = [],
 }: {
@@ -263,6 +295,24 @@ export default function ClientDetail({
   }
   const activityTotal = activity.reduce((t, a) => t + a.total, 0);
   const canManageCharges = canDelete || clinicians.length > 0;
+  // Who can edit the short date-of-service note (billers/owners/admin). Mirrors the
+  // billing-queue permission (canMarkPaid); others see it read-only.
+  const canEditNote = currentUserRole === "biller" || currentUserRole === "owner" || currentUserRole === "admin";
+  // Optimistic local copy of each visit's bill note, keyed by session id, so the
+  // chip updates instantly before the server refresh lands.
+  const [billNotes, setBillNotes] = useState<Record<string, string>>({});
+  async function saveBillNote(sessionId: string, note: string) {
+    const clean = note.replace(/\s+/g, " ").trim().slice(0, 40);
+    setBillNotes((m) => ({ ...m, [sessionId]: clean }));
+    try {
+      const res = await fetch("/api/billing/payments", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId, action: "note", note: clean }),
+      });
+      if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.error || "Could not save the note."); }
+      router.refresh();
+    } catch (e) { setMsg(e instanceof Error ? e.message : "Could not save the note."); }
+  }
 
   // Deep-link from the outstanding co-pays list (?edit=<sessionId>): open that
   // visit's charge editor and scroll to it, so "Edit" there jumps straight in.
@@ -995,7 +1045,7 @@ export default function ClientDetail({
                         <td>
                           <span className={`cd-stage ${STAGE[a.stage].cls}`}>{STAGE[a.stage].label}{a.stage === "paid" && a.paidDate ? ` ${a.paidDate}` : ""}</span>
                           {a.insurerId && chargeAfterReferral(a.date, profile.referral?.endDate) && <span className="cd-afterref" title="Date of service is after the referral end date. It won't be paid.">⚠ after referral</span>}
-                          {a.billNote && <BillNoteFlag note={a.billNote} />}
+                          <DosNote note={billNotes[a.id] ?? a.billNote ?? ""} canEdit={canEditNote} onSave={(v) => saveBillNote(a.id, v)} />
                           {(() => {
                             // What the client owes on this specific visit: the full fee
                             // for a self-pay visit, or just the outstanding co-pay for an

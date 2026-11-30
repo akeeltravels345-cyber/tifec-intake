@@ -2358,6 +2358,7 @@ body:has(.biz) { background: var(--panel); }
 .bq-row .amt { text-align: right; font: 400 16px "Newsreader", serif; font-variant-numeric: tabular-nums; }
 .bq-row .comm { text-align: right; font-size: 12px; color: var(--teal-deep); font-weight: 700; }
 .bq-refflag { display: inline-block; margin-left: 8px; font-size: 10.5px; font-weight: 800; color: #9a3b2a; white-space: nowrap; }
+.bq-dupflag { display: inline-block; margin-left: 8px; font-size: 10.5px; font-weight: 800; color: #9a3b2a; background: var(--neg-bg); border: 1px solid #f1c4bb; border-radius: 999px; padding: 1px 8px; white-space: nowrap; cursor: help; }
 .bq-row.act { grid-template-columns: 26px 92px 84px 1fr 110px auto; }
 .bq-row.act .bq-undo { justify-self: end; }
 .bq-rowacts { display: inline-flex; gap: 6px; justify-self: end; }
@@ -3091,6 +3092,15 @@ textarea.tm-in { resize: vertical; line-height: 1.55; }
 .cd-billnote:hover { background: var(--neg-bg); border-color: #e0a89e; }
 .cd-billnote.open { background: #c0392b; color: #fff; border-color: #c0392b; }
 .cd-billnote-text { font-size: 12px; font-weight: 600; color: #8a2b1e; background: var(--neg-bg); border: 1px solid #f1c4bb; border-radius: 6px; padding: 3px 9px; white-space: normal; }
+/* Editable date-of-service note in the client profile (biller/owner). */
+.cd-dosnote { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; max-width: 220px; font-size: 11.5px; line-height: 1.4; border-radius: 999px; padding: 1px 9px; cursor: pointer; border: 1px solid transparent; background: transparent; font-family: inherit; vertical-align: middle; }
+.cd-dosnote.empty { color: var(--faint, #a2a8b3); border: 1px dashed var(--edge, #d8d2c4); }
+.cd-dosnote.empty:hover { color: var(--brand); border-color: var(--brand); background: rgba(46,49,146,.05); }
+.cd-dosnote.filled { color: #8a6d1a; background: var(--amber-bg); border-color: #ecdcb8; font-weight: 600; }
+.cd-dosnote.filled:hover { border-color: var(--amber); }
+.cd-dosnote-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cd-dosnote-add { white-space: nowrap; }
+.cd-dosnote-input { display: inline-block; margin-left: 8px; max-width: 220px; min-width: 150px; padding: 2px 8px; font-size: 12px; vertical-align: middle; }
 .cd-invlink { display: inline-block; margin-left: 8px; font-size: 11.5px; font-weight: 600; color: var(--brand); text-decoration: none; border: 1px solid var(--edge, #d8d2c4); border-radius: 7px; padding: 1px 8px; white-space: nowrap; vertical-align: middle; }
 .cd-invlink:hover { border-color: var(--brand); background: rgba(46,49,146,.06); }
 
@@ -5118,6 +5128,7 @@ a.cal-linktext:hover { text-decoration: underline; }
     /* Text that was dark on a (now-dark) surface: lift it to a legible token. */
     :root[data-theme="dark"] .tm-nb { color: var(--ink); }
     :root[data-theme="dark"] .bq-refflag { color: var(--neg); }
+    :root[data-theme="dark"] .bq-dupflag { color: var(--neg); }
     :root[data-theme="dark"] .biz .bo-stripe-delta { background: #2f6b52; color: #bfe9d4; }
 
 /* Calendar subscribe (clinician connections page) */

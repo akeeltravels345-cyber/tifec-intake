@@ -10,7 +10,9 @@ import { sendBrandedEmail } from "./email";
 
 const PRACTICE_NAME = "The Institute for Essential Care";
 
-export const birthdayGreetingsEnabled = () => process.env.BIRTHDAY_GREETINGS_ENABLED === "true";
+// ARMED (approved by Akeel 2026-11-30). On by default; set the env var to
+// "false" to switch birthday greetings back off without a deploy.
+export const birthdayGreetingsEnabled = () => process.env.BIRTHDAY_GREETINGS_ENABLED !== "false";
 
 /** Month-day ("MM-DD") of a stored date of birth, or null if we can't read it
  *  confidently (so we never send a birthday on the wrong day). DOB is normally
