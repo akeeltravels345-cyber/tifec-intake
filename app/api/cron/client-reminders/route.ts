@@ -5,12 +5,13 @@ import { caymanToday } from "@/lib/caymanTime";
 
 export const dynamic = "force-dynamic";
 
-// Day-before appointment reminders for CLIENTS, so they don't miss their visit.
-// An external scheduler (Vercel Cron) hits this once a day with the shared
-// secret; it emails every client whose appointment falls on the NEXT Cayman
-// calendar day. Running once daily is the dedupe: each appointment lands in the
-// "tomorrow" window on exactly one run. Group sessions remind every attendee.
-// Requires CRON_SECRET.
+// Client appointment reminders, so they don't miss their visit. Two passes,
+// each a separate daily cron (see vercel.json):
+//   ?mode=before -> appointments on the NEXT Cayman day  ("see you tomorrow")
+//   ?mode=of     -> appointments LATER TODAY (Cayman)     ("see you today")
+// Running each pass once a day is the dedupe: a given appointment matches each
+// mode on exactly one run, so it gets at most one "tomorrow" and one "today"
+// email. Group sessions remind every attendee. Requires CRON_SECRET.
 function authorized(req: Request): boolean {
   const secret = process.env.CRON_SECRET;
   if (!secret) return false;
@@ -24,7 +25,9 @@ export async function GET(req: Request) {
 
   const now = Date.now();
   const origin = (process.env.APP_URL || new URL(req.url).origin).replace(/\/$/, "");
-  const targetDay = caymanToday(new Date(now + 24 * 3600 * 1000)); // tomorrow, Cayman
+  const mode = new URL(req.url).searchParams.get("mode") === "of" ? "of" : "before";
+  const when: "today" | "tomorrow" = mode === "of" ? "today" : "tomorrow";
+  const targetDay = mode === "of" ? caymanToday(new Date(now)) : caymanToday(new Date(now + 24 * 3600 * 1000));
 
   const from = new Date(now).toISOString();
   const to = new Date(now + 3 * 86400000).toISOString();
@@ -34,10 +37,9 @@ export async function GET(req: Request) {
   let sent = 0, skipped = 0;
   for (const a of appts) {
     if (a.kind !== "appointment" || a.status === "cancelled") { skipped++; continue; }
-    if (Date.parse(a.startAt) <= now) { skipped++; continue; }
+    if (Date.parse(a.startAt) <= now) { skipped++; continue; } // already started / passed
     if (caymanToday(new Date(a.startAt)) !== targetDay) { skipped++; continue; }
 
-    // 1:1 reminds the client; a group session (PEERS) reminds each attendee.
     const recipients = (a.capacity > 1 && a.attendees.length)
       ? a.attendees.filter((x) => x.email).map((x) => ({ email: x.email, name: x.name }))
       : (a.clientEmail ? [{ email: a.clientEmail, name: a.clientName }] : []);
@@ -46,11 +48,11 @@ export async function GET(req: Request) {
     for (const r of recipients) {
       await sendClientAppointmentReminder({
         to: r.email, clientName: r.name, serviceName: typeName(a.typeId), clinicianId: a.clinicianId,
-        id: a.id, startAt: a.startAt, mode: a.mode, locationOrLink: a.locationOrLink, origin,
+        id: a.id, startAt: a.startAt, mode: a.mode, locationOrLink: a.locationOrLink, origin, when,
       });
       sent++;
     }
   }
 
-  return NextResponse.json({ ok: true, sent, skipped, forDate: targetDay });
+  return NextResponse.json({ ok: true, mode, when, forDate: targetDay, sent, skipped });
 }

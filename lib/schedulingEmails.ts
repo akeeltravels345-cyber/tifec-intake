@@ -39,11 +39,13 @@ export async function notifyClientReschedule(a: RescheduleNotice): Promise<void>
   } catch { /* never block the change on email */ }
 }
 
-/** A friendly day-before reminder to the CLIENT, so they don't miss the visit.
- *  Replies go to the booking clinician. Best-effort; never throws. */
+/** A friendly reminder to the CLIENT so they don't miss the visit: `when`
+ *  "tomorrow" (day before) or "today" (morning of). Replies go to the booking
+ *  clinician. Best-effort; never throws. */
 export async function sendClientAppointmentReminder(a: {
   to: string; clientName: string; serviceName: string; clinicianId: string;
   id: string; startAt: string; mode: string; locationOrLink: string; origin: string;
+  when: "today" | "tomorrow";
 }): Promise<void> {
   if (!a.to) return;
   const clin = getClinician(a.clinicianId);
@@ -51,14 +53,15 @@ export async function sendClientAppointmentReminder(a: {
   const base = a.origin.replace(/\/$/, "");
   const isLink = /^https?:\/\//.test(a.locationOrLink || "");
   const location = a.mode === "virtual" ? (isLink ? "Online (video)" : "Online") : (a.locationOrLink || "The Institute for Essential Care");
+  const today = a.when === "today";
   const buttons: { label: string; url: string }[] = [];
   if (a.mode === "virtual" && isLink) buttons.push({ label: "Join the video call", url: a.locationOrLink });
   buttons.push({ label: "Manage or cancel your booking", url: `${base}/book/manage?preview=peek&id=${a.id}` });
   try {
-    await sendBrandedEmail(a.to, "Reminder: your appointment is tomorrow", {
-      heading: "See you tomorrow",
+    await sendBrandedEmail(a.to, today ? "Reminder: your appointment is today" : "Reminder: your appointment is tomorrow", {
+      heading: today ? "See you today" : "See you tomorrow",
       greetingName: firstNameOf(a.clientName),
-      intro: "A friendly reminder of your upcoming appointment with us:",
+      intro: today ? "Just a reminder that we're looking forward to seeing you today:" : "A friendly reminder of your upcoming appointment with us:",
       rows: [
         { label: "Service", value: a.serviceName },
         { label: "Clinician", value: clinicianName },
@@ -66,7 +69,9 @@ export async function sendClientAppointmentReminder(a: {
         { label: a.mode === "virtual" ? "Link" : "Where", value: location },
       ],
       buttons,
-      outro: "If you can no longer make it, please let us know as soon as possible so we can offer the time to someone else. Reply to this email with any questions.",
+      outro: today
+        ? (a.mode === "virtual" ? "You can join using the link above a few minutes before your time. Reply to this email if anything comes up." : "Please arrive a few minutes early. Reply to this email if anything comes up.")
+        : "If you can no longer make it, please let us know as soon as possible so we can offer the time to someone else. Reply to this email with any questions.",
       replyTo: clin?.email ? { name: clinicianName, email: clin.email } : undefined,
     });
   } catch { /* a reminder must never throw */ }
