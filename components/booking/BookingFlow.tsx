@@ -55,6 +55,7 @@ export default function BookingFlow({ practiceName, types, clinicians, insurers,
   const [date, setDate] = useState<string>("");
   const [slot, setSlot] = useState<Slot | null>(null);
   const [slots, setSlots] = useState<Slot[]>([]);
+  const [closed, setClosed] = useState<string>(""); // Cayman public-holiday name, if the day is closed
   const [loading, setLoading] = useState(false);
   const [details, setDetails] = useState({ name: "", email: "", phone: "", path: "self_pay" as "self_pay" | "insurance", insurerId: "", policyNo: "", notes: "" });
   const [answers, setAnswers] = useState<Record<string, string>>({}); // questionId -> value
@@ -183,9 +184,9 @@ export default function BookingFlow({ practiceName, types, clinicians, insurers,
 
   useEffect(() => {
     if (step !== "time" || !type || !date) return;
-    setLoading(true); setSlots([]); setSlot(null);
+    setLoading(true); setSlots([]); setSlot(null); setClosed("");
     const q = new URLSearchParams({ preview, typeId: type.id, clinicianId: clin, date });
-    fetch(`/api/book/slots?${q}`).then((r) => r.json()).then((d) => setSlots(d.slots || [])).catch(() => setSlots([])).finally(() => setLoading(false));
+    fetch(`/api/book/slots?${q}`).then((r) => r.json()).then((d) => { setSlots(d.slots || []); setClosed(d.closed || ""); }).catch(() => setSlots([])).finally(() => setLoading(false));
   }, [step, type, date, clin, preview]);
 
   // Month picks belong to one clinician + service; clear them if either changes,
@@ -409,7 +410,8 @@ export default function BookingFlow({ practiceName, types, clinicians, insurers,
             {isGroupType && <p className="bk-grouphint">This is a group session. Pick a scheduled time below and reserve your seat.</p>}
             {!date && <p className="bk-hint">Choose a day to see {isGroupType ? "scheduled sessions" : "open times"}.</p>}
             {date && loading && <p className="bk-hint">Finding {isGroupType ? "sessions" : "open times"}…</p>}
-            {date && !loading && slots.length === 0 && <p className="bk-empty">{isGroupType ? "No group sessions scheduled on this day. Try another." : "No open times on this day. Try another."}</p>}
+            {date && !loading && slots.length === 0 && closed && <p className="bk-empty">We&rsquo;re closed for {closed} on this day. Please choose another.</p>}
+            {date && !loading && slots.length === 0 && !closed && <p className="bk-empty">{isGroupType ? "No group sessions scheduled on this day. Try another." : "No open times on this day. Try another."}</p>}
             {date && !loading && grouped.map((g) => (
               <div key={g.label} className="bk-slotgroup">
                 <div className="bk-slotlabel">{g.label}</div>

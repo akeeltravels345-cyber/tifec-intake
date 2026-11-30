@@ -3,6 +3,7 @@ import { randomBytes } from "crypto";
 import { CLINICIANS, getClinician, isBookableClinician } from "@/lib/clinicians";
 import { listAppointmentTypes, availableSlots, createAppointment, utcFromCayMinutes, findGroupSession, joinGroupSession, hasEarlierAppointment, type Appointment, type QuestionAnswer } from "@/lib/scheduling";
 import { assessClientIntake, intakeLinkPath, formShortLabel } from "@/lib/intakeRouting";
+import { caymanHoliday } from "@/lib/caymanHolidays";
 import { caymanWhen } from "@/lib/caymanTime";
 import { attachVideoAndCalendar, sendIntakeInvite, sendBookingConfirmation } from "@/lib/bookingCore";
 import { portalToken } from "@/lib/portalAuth";
@@ -60,6 +61,13 @@ export async function POST(req: Request) {
   if (!name) return NextResponse.json({ error: "Please give your name." }, { status: 400 });
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return NextResponse.json({ error: "Please give a valid email." }, { status: 400 });
   if (!isMonth && (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(minute))) return NextResponse.json({ error: "Pick a time." }, { status: 400 });
+
+  // Cayman public holiday: the clinic is closed, so no client booking that day.
+  // (A month booking skips any holiday dates via the per-slot availability check.)
+  if (!isMonth) {
+    const hol = caymanHoliday(date);
+    if (hol) return NextResponse.json({ error: `We're closed for ${hol} that day. Please pick another.` }, { status: 409 });
+  }
 
   const type = (await listAppointmentTypes()).find((t) => t.id === typeId && t.active);
   if (!type) return NextResponse.json({ error: "That service is unavailable." }, { status: 404 });

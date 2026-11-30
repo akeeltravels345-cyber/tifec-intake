@@ -12,6 +12,7 @@ import fs from "fs";
 import path from "path";
 import { randomId } from "./crypto";
 import { externalBusyIntervals } from "./externalBusy";
+import { isCaymanHoliday } from "./caymanHolidays";
 
 export type AppointmentMode = "in_person" | "virtual" | "either";
 
@@ -826,6 +827,7 @@ function workingBlocksForAvail(av: ClinicianAvailability, dateStr: string): { s:
 /** Open start times (Cayman minutes) for one clinician on one date, honouring
  *  their hours, existing appointments, min-notice, and max-per-day. */
 export async function availableSlots(clinicianId: string, dateStr: string, durationMin: number, nowMs = Date.now(), bufBefore = 0, bufAfter = 0): Promise<number[]> {
+  if (isCaymanHoliday(dateStr)) return []; // Cayman public holiday: closed to booking
   const av = await getAvailability(clinicianId);
   const blocks = workingBlocksForAvail(av, dateStr);
   if (!blocks.length) return [];
@@ -888,6 +890,7 @@ export interface GroupSlot { minute: number; clinicianId: string; apptId: string
 
 /** Future, non-full group sessions of one type for one clinician on a Cayman day. */
 export async function groupSessionSlots(clinicianId: string, typeId: string, dateStr: string, nowMs = Date.now()): Promise<GroupSlot[]> {
+  if (isCaymanHoliday(dateStr)) return []; // Cayman public holiday: closed to booking
   const appts = await listAppointments({ clinicianId, from: utcAtCayMidnightStr(dateStr), to: utcAtCayMidnightStr(addDaysStr(dateStr, 1)) });
   return appts
     .filter((a) => a.kind === "appointment" && a.status !== "cancelled" && a.typeId === typeId && a.capacity > 1)

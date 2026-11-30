@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { CLINICIANS, isPublicBookable, isBookableClinician } from "@/lib/clinicians";
 import { listAppointmentTypes, availableSlots, availableSlotsAny, groupSessionSlots, groupSessionSlotsAny } from "@/lib/scheduling";
+import { caymanHoliday } from "@/lib/caymanHolidays";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +20,11 @@ export async function GET(req: Request) {
 
   const type = (await listAppointmentTypes()).find((t) => t.id === typeId && t.active);
   if (!type) return NextResponse.json({ error: "Unknown service." }, { status: 404 });
+
+  // Cayman public holiday: the clinic is closed, so offer no times and tell the
+  // client why (covers both 1:1 and group services in one place).
+  const holiday = caymanHoliday(date);
+  if (holiday) return NextResponse.json({ slots: [], closed: holiday });
 
   const isGroup = (type.capacity || 1) > 1;
 
