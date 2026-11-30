@@ -72,7 +72,8 @@ export function birthdayEmailArgs(firstName: string, clinicianName?: string) {
     intro: `From ${from}, we're wishing you a very happy birthday.`,
     note: "\u{1F382} May your day be filled with joy, rest, and the people who matter most to you, and may the year ahead bring you good health and bright moments.",
     outro: "It's a privilege to support your wellbeing. Here's to you today, and to a wonderful year ahead.",
-    signOffName: clinicianName ? `${clinicianName} and the team at ${PRACTICE_NAME}` : PRACTICE_NAME,
+    // The practice name is always the final sign-off line; this sits above it.
+    signOffName: clinicianName ? `${clinicianName} & Team` : undefined,
   };
 }
 
