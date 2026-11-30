@@ -1,9 +1,14 @@
 // Birthday greetings for clients. A daily cron finds clients whose birthday is
-// today (Cayman date) and sends a warm, professional greeting. Sending is gated
-// behind BIRTHDAY_GREETINGS_ENABLED so the practice arms it deliberately.
+// today (Cayman date) and sends a warm, professional greeting that comes from
+// the clinician they see and the whole team. Sending is gated behind
+// BIRTHDAY_GREETINGS_ENABLED so the practice arms it deliberately.
 import { listAllClients } from "./clients";
+import { listAppointments } from "./scheduling";
+import { getClinician } from "./clinicians";
 import { caymanToday } from "./caymanTime";
 import { sendBrandedEmail } from "./email";
+
+const PRACTICE_NAME = "The Institute for Essential Care";
 
 export const birthdayGreetingsEnabled = () => process.env.BIRTHDAY_GREETINGS_ENABLED === "true";
 
@@ -24,39 +29,60 @@ export function birthdayMonthDay(dob?: string): string | null {
   return null;
 }
 
-export interface BirthdayClient { id: string; name: string; first: string; email: string; }
+export interface BirthdayClient { id: string; name: string; first: string; email: string; clinicianId: string | null; }
 
-/** Clients whose birthday falls on today's Cayman date and who have an email. */
+const norm = (s?: string) => (s || "").toLowerCase().replace(/\s+/g, " ").trim();
+
+/** Clients whose birthday falls on today's Cayman date and who have an email,
+ *  each tagged with the clinician they see (their most recent appointment's
+ *  clinician), so the greeting can come from that clinician. */
 export async function clientsWithBirthdayToday(): Promise<BirthdayClient[]> {
   const md = caymanToday().slice(5); // "MM-DD"
-  const out: BirthdayClient[] = [];
   let all; try { all = await listAllClients(); } catch { return []; }
-  for (const c of all) {
-    if (birthdayMonthDay(c.profile.dob) !== md) continue;
+  const birthdayFolk = all.filter((c) => birthdayMonthDay(c.profile.dob) === md
+    && (c.profile.email || c.profile.guardian?.email || "").trim());
+  if (birthdayFolk.length === 0) return [];
+
+  // Resolve each person's clinician from their most recent non-cancelled
+  // appointment (who they actually see), falling back to a linked clinician.
+  let appts: Awaited<ReturnType<typeof listAppointments>> = [];
+  try { appts = await listAppointments({}); } catch { /* fall back to hub links */ }
+  const recent = appts
+    .filter((a) => a.kind === "appointment" && a.status !== "cancelled")
+    .sort((a, b) => (b.startAt || "").localeCompare(a.startAt || ""));
+
+  return birthdayFolk.map((c) => {
+    const name = `${c.first} ${c.last}`.trim();
     const email = (c.profile.email || c.profile.guardian?.email || "").trim();
-    if (!email) continue;
-    out.push({ id: c.id, name: `${c.first} ${c.last}`.trim(), first: c.first.trim(), email });
-  }
-  return out;
+    const byAppt = recent.find((a) => (a.clientId && a.clientId === c.id) || (email && norm(a.clientEmail) === norm(email)) || norm(a.clientName) === norm(name))?.clinicianId;
+    const linked = c.clinicianIds.find((id) => getClinician(id));
+    const clinicianId = (byAppt && getClinician(byAppt)) ? byAppt : (linked || null);
+    return { id: c.id, name, first: c.first.trim(), email, clinicianId };
+  });
 }
 
-/** The branded birthday email — festive but professional, no clinical content
- *  and no promotion. Exported so it can be previewed. Best-effort send. */
-export function birthdayEmailArgs(firstName: string) {
+/** The branded birthday email args. When we know the client's clinician, the
+ *  greeting comes from them and the whole team; otherwise from the team.
+ *  Festive but professional, no clinical content and no promotion. */
+export function birthdayEmailArgs(firstName: string, clinicianName?: string) {
+  const from = clinicianName ? `${clinicianName} and all of us at ${PRACTICE_NAME}` : `all of us at ${PRACTICE_NAME}`;
   return {
     heading: `Happy Birthday, ${firstName || "friend"}! \u{1F389}`,
     greetingName: firstName || undefined,
-    intro: "From all of us at The Institute for Essential Care, we're wishing you a very happy birthday.",
+    intro: `From ${from}, we're wishing you a very happy birthday.`,
     note: "\u{1F382} May your day be filled with joy, rest, and the people who matter most to you, and may the year ahead bring you good health and bright moments.",
     outro: "It's a privilege to support your wellbeing. Here's to you today, and to a wonderful year ahead.",
+    signOffName: clinicianName ? `${clinicianName} and the team at ${PRACTICE_NAME}` : PRACTICE_NAME,
   };
 }
 
-export async function sendBirthdayGreeting(to: string, firstName: string): Promise<boolean> {
+export async function sendBirthdayGreeting(to: string, firstName: string, clinicianId?: string | null): Promise<boolean> {
   if (!to) return false;
+  const clin = clinicianId ? getClinician(clinicianId) : undefined;
   const res = await sendBrandedEmail(to, `Happy Birthday, ${firstName || "from TIFEC"}! \u{1F389}`, {
-    ...birthdayEmailArgs(firstName),
+    ...birthdayEmailArgs(firstName, clin?.name),
     footerNote: "Sent with warm wishes from The Institute for Essential Care.",
+    replyTo: clin?.email ? { name: clin.name, email: clin.email } : undefined,
   });
   return res.sent;
 }

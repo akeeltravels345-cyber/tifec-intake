@@ -24,7 +24,7 @@ export async function GET(req: Request) {
   }
   let sent = 0, failed = 0;
   for (const c of list) {
-    try { (await sendBirthdayGreeting(c.email, c.first)) ? sent++ : failed++; }
+    try { (await sendBirthdayGreeting(c.email, c.first, c.clinicianId)) ? sent++ : failed++; }
     catch { failed++; }
   }
   return NextResponse.json({ ok: true, armed: true, total: list.length, sent, failed });

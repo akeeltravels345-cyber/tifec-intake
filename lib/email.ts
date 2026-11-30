@@ -431,6 +431,7 @@ export interface ClientEmailArgs {
   outro?: string;                              // closing paragraph before sign-off
   footerNote?: string;                         // confidentiality line (defaults to the client wording)
   replyTo?: { name?: string; email?: string }; // where a client's reply goes (e.g. the booking clinician)
+  signOffName?: string;                        // who signs off (defaults to the practice name)
   logoCid?: string;
 }
 
@@ -445,7 +446,7 @@ export function buildClientEmail(a: ClientEmailArgs): { text: string; html: stri
   if (a.buttons?.length) { for (const b of a.buttons) t.push(`${b.label}:`, b.url, ""); }
   if (a.note) t.push(a.note, "");
   if (a.outro) t.push(a.outro, "");
-  t.push("Warmly,", PRACTICE_NAME);
+  t.push("Warmly,", a.signOffName || PRACTICE_NAME);
   const text = t.join("\n").replace(/\n{3,}/g, "\n\n");
 
   const logo = a.logoCid
@@ -476,7 +477,7 @@ export function buildClientEmail(a: ClientEmailArgs): { text: string; html: stri
       <tr><td style="padding:20px 38px 34px;">
         <p style="font-size:15.5px;margin:0 0 15px;color:${PC.ink};font-weight:600;">${escapeHtml(greet)}</p>
         ${introHtml}${rowsHtml}${buttonsHtml}${noteHtml}${outroHtml}
-        <p style="font-size:14.5px;line-height:1.6;margin:24px 0 0;color:${PC.body};">Warmly,<br><span style="font-weight:700;color:${PC.ink};">${escapeHtml(PRACTICE_NAME)}</span></p>
+        <p style="font-size:14.5px;line-height:1.6;margin:24px 0 0;color:${PC.body};">Warmly,<br><span style="font-weight:700;color:${PC.ink};">${escapeHtml(a.signOffName || PRACTICE_NAME)}</span></p>
       </td></tr>
       <tr><td style="padding:20px 38px;background:${PC.footBg};border-top:1px solid ${PC.border};">
         <div style="font-size:12.5px;font-weight:700;color:${PC.ink};">${escapeHtml(PRACTICE_NAME)}</div>
