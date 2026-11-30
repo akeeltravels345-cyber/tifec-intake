@@ -493,6 +493,36 @@ export async function clientInSystem(name: string, email?: string): Promise<bool
   }
 }
 
+/** Look up an EXISTING client's email by name, to auto-fill a staff-booked
+ *  appointment where the clinician didn't type one. READ-ONLY: never creates a
+ *  client. Returns {id,email} only when the name maps to exactly ONE email on
+ *  file, so we never guess between namesakes with different emails. */
+export async function findClientByName(name: string): Promise<{ id: string; email: string } | null> {
+  const parts = (name || "").trim().replace(/\s+/g, " ").split(" ");
+  const first = parts[0] ?? "";
+  const last = parts.length > 1 ? parts.slice(1).join(" ") : "";
+  if (!first && !last) return null;
+  const key = nameKeyOf(first, last);
+  try {
+    const all = await loadStoredClients();
+    const idByEmail = new Map<string, string>();   // lowercased email -> client id (first seen)
+    const origByEmail = new Map<string, string>(); // lowercased email -> original casing
+    for (const c of all) {
+      if (c.nameKey !== key) continue;
+      const p = decodeProfile(c.profileEnc);
+      for (const raw of [p.email, p.guardian?.email]) {
+        const v = (raw || "").trim();
+        if (!v) continue;
+        const lc = v.toLowerCase();
+        if (!idByEmail.has(lc)) { idByEmail.set(lc, c.id); origByEmail.set(lc, v); }
+      }
+    }
+    if (idByEmail.size !== 1) return null; // none on file, or ambiguous -> don't guess
+    const lc = [...idByEmail.keys()][0];
+    return { id: idByEmail.get(lc)!, email: origByEmail.get(lc)! };
+  } catch { return null; }
+}
+
 /** Bulk add (from an import). Practice-level dedup: an existing person is reused
  *  (and linked to this clinician) rather than duplicated. */
 export async function addClients(

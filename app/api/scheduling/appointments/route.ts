@@ -4,7 +4,7 @@ import { isSystemAdmin, canTreatClients, CLINICIANS, getClinician, type Clinicia
 import {
   listAppointments, createAppointment, updateAppointment, deleteAppointment,
   createRecurring, createDayBlocks, deleteSeriesFrom, getAppointment, getAvailability, listAppointmentTypes,
-  hasEarlierAppointment,
+  hasEarlierAppointment, emailForName,
   type Appointment,
 } from "@/lib/scheduling";
 import { externalBusyIntervals } from "@/lib/externalBusy";
@@ -13,7 +13,7 @@ import { maybeBridgeSeen } from "@/lib/schedulingBridge";
 import { createVideoLink, cancelVideoLink, hasGoogleConnection, upsertGoogleEvent, deleteGoogleEvent } from "@/lib/videoConnections";
 import { sendBookingConfirmation, sendIntakeInvite } from "@/lib/bookingCore";
 import { assessClientIntake, intakeLinkPath, formShortLabel } from "@/lib/intakeRouting";
-import { clientInSystem } from "@/lib/clients";
+import { clientInSystem, findClientByName } from "@/lib/clients";
 import { notifyClinician } from "@/lib/notifications";
 import { caymanWhen } from "@/lib/caymanTime";
 import { portalToken } from "@/lib/portalAuth";
@@ -180,6 +180,19 @@ export async function POST(req: Request) {
       }
       const base = { ...body, clinicianId, createdBy: me.id, source: "staff" } as Record<string, unknown>;
       delete base.repeatEveryDays; delete base.repeatCount; delete base.repeatUntil;
+      // Clinicians often book a known client by name and skip the email, so the
+      // client never gets their confirmation or reminders. Auto-fill it from an
+      // EXISTING record: the client hub first (also links the hub id), then a past
+      // booking under the same name. READ-ONLY lookups — this never creates a
+      // client. Only fills on an unambiguous match (one email on file).
+      if (body.kind !== "block" && !String(base.clientEmail || "").trim()) {
+        const nm = String(body.clientName || "").trim();
+        if (nm) {
+          const hit = await findClientByName(nm);
+          if (hit?.email) { base.clientEmail = hit.email; if (!String(base.clientId || "")) base.clientId = hit.id; }
+          else { const em = await emailForName(nm); if (em) base.clientEmail = em; }
+        }
+      }
       // Block off whole days across a date range (e.g. a vacation): one full-day
       // block per day, so every day in the range stops taking bookings.
       if (body.kind === "block" && body.allDay && body.blockThrough) {

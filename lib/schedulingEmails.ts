@@ -39,6 +39,39 @@ export async function notifyClientReschedule(a: RescheduleNotice): Promise<void>
   } catch { /* never block the change on email */ }
 }
 
+/** A friendly day-before reminder to the CLIENT, so they don't miss the visit.
+ *  Replies go to the booking clinician. Best-effort; never throws. */
+export async function sendClientAppointmentReminder(a: {
+  to: string; clientName: string; serviceName: string; clinicianId: string;
+  id: string; startAt: string; mode: string; locationOrLink: string; origin: string;
+}): Promise<void> {
+  if (!a.to) return;
+  const clin = getClinician(a.clinicianId);
+  const clinicianName = clin?.name || "your clinician";
+  const base = a.origin.replace(/\/$/, "");
+  const isLink = /^https?:\/\//.test(a.locationOrLink || "");
+  const location = a.mode === "virtual" ? (isLink ? "Online (video)" : "Online") : (a.locationOrLink || "The Institute for Essential Care");
+  const buttons: { label: string; url: string }[] = [];
+  if (a.mode === "virtual" && isLink) buttons.push({ label: "Join the video call", url: a.locationOrLink });
+  buttons.push({ label: "Manage or cancel your booking", url: `${base}/book/manage?preview=peek&id=${a.id}` });
+  try {
+    await sendBrandedEmail(a.to, "Reminder: your appointment is tomorrow", {
+      heading: "See you tomorrow",
+      greetingName: firstNameOf(a.clientName),
+      intro: "A friendly reminder of your upcoming appointment with us:",
+      rows: [
+        { label: "Service", value: a.serviceName },
+        { label: "Clinician", value: clinicianName },
+        { label: "When", value: caymanWhen(a.startAt) },
+        { label: a.mode === "virtual" ? "Link" : "Where", value: location },
+      ],
+      buttons,
+      outro: "If you can no longer make it, please let us know as soon as possible so we can offer the time to someone else. Reply to this email with any questions.",
+      replyTo: clin?.email ? { name: clinicianName, email: clin.email } : undefined,
+    });
+  } catch { /* a reminder must never throw */ }
+}
+
 /** Clinician-initiated: "I can't keep this appointment — please rebook." Cancels
  *  on the clinician's side; this email apologises and gives the client a link to
  *  choose a new time with the same clinician. Best-effort; never throws. */

@@ -504,6 +504,22 @@ export async function hasEarlierAppointment(
   });
 }
 
+// The email this person used on a PAST booking, matched by name. For auto-filling
+// a staff booking where the clinician left the email blank, when the person isn't
+// in the client hub but has booked online before. Returns the most recent email
+// on file for that name; null if none. Read-only, never creates anything.
+export async function emailForName(name: string): Promise<string | null> {
+  const norm = (s?: string) => (s || "").toLowerCase().replace(/\s+/g, " ").trim();
+  const key = norm(name);
+  if (!key) return null;
+  let all: Appointment[];
+  try { all = await listAppointments({}); } catch { return null; }
+  const matches = all
+    .filter((a) => a.kind === "appointment" && norm(a.clientName) === key && (a.clientEmail || "").trim())
+    .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
+  return matches[0]?.clientEmail.trim() || null;
+}
+
 // Find the booking a couples intake belongs to (both carry the same couple_id).
 // Used to learn who booked, so the partner's screening can skip them.
 export async function getAppointmentByCoupleId(coupleId: string): Promise<Appointment | null> {
