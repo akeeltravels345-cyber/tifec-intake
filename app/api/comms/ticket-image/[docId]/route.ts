@@ -29,6 +29,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ docId: 
     const t = await getTicket(threadId.slice("ticket:".length));
     const seesAll = me.contact === "admin" || me.contact === "owner";
     allowed = !!t && (seesAll || t.createdBy === me.id || t.assignees.includes(me.id));
+  } else if (threadId.startsWith("notice:")) {
+    allowed = true; // notice-board images are visible to the whole team
   } else if (threadId === GROUP_THREAD_ID) {
     allowed = true; // team-wide channel: any signed-in member
   } else if (isCustomGroup(threadId)) {

@@ -421,6 +421,10 @@ export async function POST(req: Request) {
       if (eventAtRaw && !eventAt) return NextResponse.json({ error: "That date didn't make sense." }, { status: 400 });
 
       const n = await createNotice({ authorId: me.id, title, body: text, eventAt, pinned: body.pinned === true, askAck: body.askAck === true });
+      // Optional images, stored in the shared encrypted attachment store under
+      // "notice:<id>" (same store as ticket/message images), served to the team.
+      const noticeImgs = (Array.isArray(body.images) ? (body.images as { base64?: string; mime?: string; name?: string }[]) : []).slice(0, 8);
+      for (const a of noticeImgs) await saveAttachment(`notice:${n.id}`, a);
       const others = CLINICIANS.filter((c) => c.id !== me.id).map((c) => c.id);
       await notify(others, "notice", `${me.name} posted a notice`, "/team/notices");
       await emailTeam(others, () => ({
@@ -441,6 +445,7 @@ export async function POST(req: Request) {
       }
       if (action === "notice:delete") {
         await deleteNotice(id);
+        await deleteDocFilesByPrefix(`notice:${id}`); // remove its images too
         return NextResponse.json({ ok: true });
       }
       const title = String(body.title ?? "").trim();
@@ -451,6 +456,9 @@ export async function POST(req: Request) {
       const eventAt = eventAtRaw ? new Date(eventAtRaw).toISOString() : null;
       if (eventAtRaw && (!eventAt || eventAt === "Invalid Date")) return NextResponse.json({ error: "That date didn't make sense." }, { status: 400 });
       await updateNotice(id, { title, body: text, eventAt, pinned: body.pinned === true });
+      // Append any newly added images (existing ones are kept).
+      const moreImgs = (Array.isArray(body.images) ? (body.images as { base64?: string; mime?: string; name?: string }[]) : []).slice(0, 8);
+      for (const a of moreImgs) await saveAttachment(`notice:${id}`, a);
       return NextResponse.json({ ok: true });
     }
 

@@ -4,9 +4,30 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import EmojiPicker from "@/components/EmojiPicker";
 import Link from "next/link";
+import { prepareUpload } from "@/lib/imageUpload";
 
 interface Ack { name: string; response: string }
-interface N { id: string; title: string; body: string; eventAt: string | null; pinned: boolean; createdAt: string; authorId: string; author: string; askAck: boolean; acks: Ack[]; iAcked: boolean }
+interface NImg { docId: string; name: string | null }
+interface N { id: string; title: string; body: string; eventAt: string | null; pinned: boolean; createdAt: string; authorId: string; author: string; askAck: boolean; acks: Ack[]; iAcked: boolean; images?: NImg[] }
+// An image being composed (not yet posted).
+interface ImgDraft { id: string; base64: string; mime: string; name: string | null; url: string }
+const rid = () => Math.random().toString(36).slice(2);
+const imgSrc = (docId: string) => `/api/comms/ticket-image/${docId}`;
+
+/** The attached images on a notice, shown as a tap-to-enlarge grid. */
+function NoticeImages({ images }: { images?: NImg[] }) {
+  if (!images || images.length === 0) return null;
+  const one = images.length === 1;
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: one ? "1fr" : "repeat(auto-fill, minmax(150px, 1fr))", gap: 8, margin: "12px 0 4px" }}>
+      {images.map((im) => (
+        <a key={im.docId} href={imgSrc(im.docId)} target="_blank" rel="noreferrer" title={im.name || "Open full size"} style={{ display: "block", borderRadius: 12, overflow: "hidden", border: "1px solid var(--line, #e6ecea)", background: "var(--card, #fff)" }}>
+          <img src={imgSrc(im.docId)} alt={im.name || "Notice image"} loading="lazy" style={{ display: "block", width: "100%", height: one ? "auto" : 170, maxHeight: one ? 440 : 170, objectFit: one ? "contain" : "cover" }} />
+        </a>
+      ))}
+    </div>
+  );
+}
 
 const initials = (name: string) => {
   const p = name.replace(/\(.*?\)/g, "").split(/\s+/).filter((w) => w && !/^(dr|mrs|mr|ms|miss)\.?$/i.test(w));
@@ -53,7 +74,22 @@ export default function NoticeBoard({ notices, canPost, meId = "", isAdmin = fal
   const [askAck, setAskAck] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [imgs, setImgs] = useState<ImgDraft[]>([]);   // images on a new notice
+  const [eImgs, setEImgs] = useState<ImgDraft[]>([]);  // images being added while editing
   const [filter, setFilter] = useState<"all" | "nod" | "meet">("all");
+
+  // Read picked image files, shrink them, and add to the given draft list (max 8).
+  async function addImgs(list: FileList | null, setter: React.Dispatch<React.SetStateAction<ImgDraft[]>>) {
+    if (!list) return;
+    for (const f of Array.from(list)) {
+      if (!f.type.startsWith("image/")) { setError(`"${f.name}" isn't an image.`); continue; }
+      try {
+        const p = await prepareUpload(f);
+        if (!p.base64) { setError(`Couldn't read "${f.name}".`); continue; }
+        setter((x) => (x.length >= 8 ? x : [...x, { id: rid(), base64: p.base64, mime: p.mime, name: p.name, url: `data:${p.mime};base64,${p.base64}` }]));
+      } catch { setError(`Couldn't add "${f.name}".`); }
+    }
+  }
   // Live clock for meeting countdowns (client-only, so no hydration mismatch).
   const [now, setNow] = useState(0);
   useEffect(() => { setNow(Date.now()); const t = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(t); }, []);
@@ -69,15 +105,15 @@ export default function NoticeBoard({ notices, canPost, meId = "", isAdmin = fal
   const canManage = (n: N) => n.authorId === meId || isAdmin;
 
   function startEdit(n: N) {
-    setEditId(n.id); setETitle(n.title); setEBody(n.body); setEEventAt(toLocalInput(n.eventAt)); setEPinned(n.pinned); setError("");
+    setEditId(n.id); setETitle(n.title); setEBody(n.body); setEEventAt(toLocalInput(n.eventAt)); setEPinned(n.pinned); setEImgs([]); setError("");
   }
   async function saveEdit(e: React.FormEvent) {
     e.preventDefault();
     if (busy || !editId) return;
     setBusy(true); setError("");
     try {
-      await post({ action: "notice:edit", id: editId, title: eTitle, body: eBody, eventAt: eEventAt, pinned: ePinned });
-      setEditId(null); router.refresh();
+      await post({ action: "notice:edit", id: editId, title: eTitle, body: eBody, eventAt: eEventAt, pinned: ePinned, images: eImgs.map((d) => ({ base64: d.base64, mime: d.mime, name: d.name })) });
+      setEditId(null); setEImgs([]); router.refresh();
     } catch (err) { setError(err instanceof Error ? err.message : "Failed"); }
     finally { setBusy(false); }
   }
@@ -87,8 +123,8 @@ export default function NoticeBoard({ notices, canPost, meId = "", isAdmin = fal
     if (busy) return;
     setBusy(true); setError("");
     try {
-      await post({ action: "notice:create", title, body, eventAt, pinned, askAck });
-      setTitle(""); setBody(""); setEventAt(""); setPinned(false); setAskAck(false); setOpen(false);
+      await post({ action: "notice:create", title, body, eventAt, pinned, askAck, images: imgs.map((d) => ({ base64: d.base64, mime: d.mime, name: d.name })) });
+      setTitle(""); setBody(""); setEventAt(""); setPinned(false); setAskAck(false); setImgs([]); setOpen(false);
       router.refresh();
     } catch (err) { setError(err instanceof Error ? err.message : "Failed"); }
     finally { setBusy(false); }
@@ -140,6 +176,19 @@ export default function NoticeBoard({ notices, canPost, meId = "", isAdmin = fal
             </label>
           </div>
 
+          <label className="tm-l">Images <span className="tm-opt">optional</span></label>
+          <input className="tm-in" type="file" accept="image/*" multiple onChange={(e) => { addImgs(e.target.files, setImgs); e.target.value = ""; }} />
+          {imgs.length > 0 && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, margin: "8px 0 2px" }}>
+              {imgs.map((d) => (
+                <div key={d.id} style={{ position: "relative" }}>
+                  <img src={d.url} alt={d.name || ""} style={{ width: 76, height: 76, objectFit: "cover", borderRadius: 8, border: "1px solid var(--line, #e6ecea)" }} />
+                  <button type="button" onClick={() => setImgs((x) => x.filter((i) => i.id !== d.id))} title="Remove" style={{ position: "absolute", top: -7, right: -7, width: 20, height: 20, borderRadius: "50%", border: "none", background: "#1c2a31", color: "#fff", cursor: "pointer", fontSize: 13, lineHeight: "20px", padding: 0 }}>×</button>
+                </div>
+              ))}
+            </div>
+          )}
+
           {error && <p className="tm-err">{error}</p>}
           <div className="tm-actions">
             <button className="tm-cta" type="submit" disabled={busy || !title.trim() || !body.trim()}>{busy ? "Posting..." : "Post notice"}</button>
@@ -173,10 +222,28 @@ export default function NoticeBoard({ notices, canPost, meId = "", isAdmin = fal
                 </div>
                 <label className="tm-check"><input type="checkbox" checked={ePinned} onChange={(e) => setEPinned(e.target.checked)} /> Pin</label>
               </div>
+              {n.images && n.images.length > 0 && (
+                <>
+                  <label className="tm-l">Current images</label>
+                  <NoticeImages images={n.images} />
+                </>
+              )}
+              <label className="tm-l">Add images <span className="tm-opt">optional</span></label>
+              <input className="tm-in" type="file" accept="image/*" multiple onChange={(e) => { addImgs(e.target.files, setEImgs); e.target.value = ""; }} />
+              {eImgs.length > 0 && (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, margin: "8px 0 2px" }}>
+                  {eImgs.map((d) => (
+                    <div key={d.id} style={{ position: "relative" }}>
+                      <img src={d.url} alt={d.name || ""} style={{ width: 76, height: 76, objectFit: "cover", borderRadius: 8, border: "1px solid var(--line, #e6ecea)" }} />
+                      <button type="button" onClick={() => setEImgs((x) => x.filter((i) => i.id !== d.id))} title="Remove" style={{ position: "absolute", top: -7, right: -7, width: 20, height: 20, borderRadius: "50%", border: "none", background: "#1c2a31", color: "#fff", cursor: "pointer", fontSize: 13, lineHeight: "20px", padding: 0 }}>×</button>
+                    </div>
+                  ))}
+                </div>
+              )}
               {error && <p className="tm-err">{error}</p>}
               <div className="tm-actions">
                 <button className="tm-cta" type="submit" disabled={busy || !eTitle.trim() || !eBody.trim()}>{busy ? "Saving…" : "Save changes"}</button>
-                <button className="tm-ghost" type="button" onClick={() => { setEditId(null); setError(""); }}>Cancel</button>
+                <button className="tm-ghost" type="button" onClick={() => { setEditId(null); setEImgs([]); setError(""); }}>Cancel</button>
               </div>
             </form>
           ) : (
@@ -202,6 +269,7 @@ export default function NoticeBoard({ notices, canPost, meId = "", isAdmin = fal
               </div>
               {n.eventAt && <div className="tm-meet">📅 {meetingWhen(n.eventAt)}{now > 0 && <span className="tm-countdown"> · {countdown(n.eventAt, now)}</span>}</div>}
               <p className="tm-nb">{n.body}</p>
+              <NoticeImages images={n.images} />
               <div className="tm-nfoot">{n.author} · {when(n.createdAt)}</div>
               {n.askAck && (
                 <div className="tm-ackrow">
