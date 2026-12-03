@@ -11,10 +11,16 @@ import { NextResponse, type NextRequest } from "next/server";
 // *.vercel.app URLs) are left alone, and limited to page requests so Vercel cron
 // jobs and OAuth callbacks that may hit the vercel host over /api keep working.
 // =============================================================================
-// The portal's canonical domain by default; the standalone Scheduling
-// deployment overrides this (CANONICAL_HOST=schedule.caymanessentialcare.com)
-// so its own *.vercel.app URL bounces to the scheduling domain, not the portal.
-const CANONICAL_HOST = process.env.CANONICAL_HOST || "portal.caymanessentialcare.com";
+// DEMO BRANCH: no canonical-host redirect by default.
+//
+// This is the prospect-facing "Demo Practice" deployment. It is its OWN Vercel
+// production deployment, reached at its own *.vercel.app URL, and must NOT bounce
+// to the real portal (portal.caymanessentialcare.com) — doing so dumped demo
+// visitors into the live TIFEC system. So unlike the main branch, the canonical
+// host is EMPTY by default here; the redirect below only runs if CANONICAL_HOST is
+// explicitly set (e.g. a custom demo domain). KEEP THIS when merging feature/billing
+// into demo — the upstream file defaults this to the portal. See the demo-branch memo.
+const CANONICAL_HOST = process.env.CANONICAL_HOST || "";
 
 // =============================================================================
 // View-as is READ-ONLY.
@@ -58,6 +64,7 @@ export function middleware(req: NextRequest): NextResponse {
   // Canonical domain: send production *.vercel.app page loads to the portal.
   const host = req.headers.get("host") || "";
   if (
+    CANONICAL_HOST &&
     process.env.VERCEL_ENV === "production" &&
     host.endsWith(".vercel.app") &&
     host !== CANONICAL_HOST &&
