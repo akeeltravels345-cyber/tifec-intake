@@ -101,7 +101,7 @@ export async function sendBookingConfirmation(args: {
       ];
 
   const notes: string[] = [];
-  if (isSeries) notes.push(`Your sessions this month: ${args.seriesDates!.join("; ")}.`);
+  if (isSeries) notes.push(`Your booked sessions: ${args.seriesDates!.join("; ")}.`);
   if (args.skippedDates && args.skippedDates.length) notes.push(`We couldn't reserve ${args.skippedDates.join("; ")} (just taken), so please rebook those or reply and we'll help.`);
   if (args.intakeForms.length) notes.push(`We've also emailed your ${args.intakeForms.join(" and ")} to complete before your visit, so we're ready for you.`);
   if (args.extraNotes) for (const n of args.extraNotes) if (n) notes.push(n);
@@ -128,7 +128,7 @@ export async function sendBookingConfirmation(args: {
     await sendBrandedEmail(args.to, "You're booked with The Institute for Essential Care", {
       heading: "You're booked in! 🎉",
       greetingName: firstNameOf(args.clientName),
-      intro: isSeries ? "We can't wait to see you. Here are the details of your sessions this month:" : "We can't wait to see you. Here are the details of your appointment:",
+      intro: isSeries ? "We can't wait to see you. Here are the details of your sessions:" : "We can't wait to see you. Here are the details of your appointment:",
       rows,
       buttons,
       note: notes.length ? notes.join(" ") : undefined,

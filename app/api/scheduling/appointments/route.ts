@@ -23,7 +23,14 @@ export const dynamic = "force-dynamic";
 
 // A staff-booked appointment can email the client the same "you're booked"
 // confirmation (and any required intake) that a public booking sends. Best-effort.
-async function notifyClientOfBooking(appt: Appointment, origin: string): Promise<string[]> {
+async function notifyClientOfBooking(
+  appt: Appointment,
+  origin: string,
+  // When this booking is one of a recurring series, pass every session's pretty
+  // date so the client gets ONE confirmation listing them all (with a recurring
+  // calendar invite) instead of a confirmation for only the first occurrence.
+  series?: { dates: string[]; skipped?: string[]; recurrence?: { everyDays: number; count: number } },
+): Promise<string[]> {
   if (appt.kind === "block" || !appt.clientEmail) return [];
   const type = (await listAppointmentTypes()).find((t) => t.id === appt.typeId);
   const clinicianName = getClinician(appt.clinicianId)?.name || "your clinician";
@@ -50,6 +57,9 @@ async function notifyClientOfBooking(appt: Appointment, origin: string): Promise
     manageUrl: `${origin}/book/manage?preview=peek&id=${appt.id}`,
     portalUrl: `${origin}/portal/${portalToken(appt.clientEmail)}`,
     intakeForms: needsIntake ? missingForms.map((f) => formShortLabel(f)) : [],
+    seriesDates: series?.dates,
+    skippedDates: series?.skipped,
+    recurrence: series?.recurrence,
   });
   return needsIntake ? missingForms.map((f) => formShortLabel(f)) : [];
 }
@@ -221,7 +231,16 @@ export async function POST(req: Request) {
       if (everyDays > 0 && count > 1) {
         const { created, skipped } = await createRecurring(base as never, everyDays, count);
         const withVideo = await Promise.all(created.map((a) => attachVideo(a)));
-        if (notify && withVideo[0]) { try { await notifyClientOfBooking(withVideo[0], origin); } catch (e) { console.error("staff booking email failed", e); } }
+        // One confirmation covering the WHOLE series, so the client sees every
+        // session (not just the first) and gets a recurring calendar invite.
+        if (notify && withVideo[0]) {
+          const series = {
+            dates: withVideo.map((a) => caymanWhen(a.startAt)),
+            skipped: skipped.map((s) => caymanWhen(s)),
+            recurrence: { everyDays, count: withVideo.length },
+          };
+          try { await notifyClientOfBooking(withVideo[0], origin, series); } catch (e) { console.error("staff booking email failed", e); }
+        }
         if (withVideo[0]) await notifyClinicianOfAppt(withVideo[0], "booking", me.id);
         return NextResponse.json({ ok: true, appointment: withVideo[0], count: withVideo.length, skipped: skipped.length });
       }
