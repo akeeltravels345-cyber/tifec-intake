@@ -58,6 +58,9 @@ export default function BookingFlow({ practiceName, types, clinicians, insurers,
   const [closed, setClosed] = useState<string>(""); // Cayman public-holiday name, if the day is closed
   const [loading, setLoading] = useState(false);
   const [details, setDetails] = useState({ name: "", email: "", phone: "", path: "self_pay" as "self_pay" | "insurance", insurerId: "", policyNo: "", notes: "" });
+  // Couple services: the partner's details, captured alongside the booker so both
+  // are on file and linked, and the partner gets their own screening.
+  const [partner, setPartner] = useState({ name: "", email: "" });
   const [answers, setAnswers] = useState<Record<string, string>>({}); // questionId -> value
   const [chosenMode, setChosenMode] = useState<"in_person" | "virtual">("in_person"); // for "either" services
   const [monthMode, setMonthMode] = useState(false); // "book several this month" (pick a time per session)
@@ -244,7 +247,7 @@ export default function BookingFlow({ practiceName, types, clinicians, insurers,
     const clinicianId = month ? picks[0].clinicianId : slot!.clinicianId;
     const res = await fetch("/api/book/create", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ preview, typeId: type.id, clinicianId, ...details, insurancePath: details.path, mode: chosenMode, firstVisit: firstVisit === "yes", returning: firstVisit === "no", answers,
+      body: JSON.stringify({ preview, typeId: type.id, clinicianId, ...details, partnerName: partner.name, partnerEmail: partner.email, insurancePath: details.path, mode: chosenMode, firstVisit: firstVisit === "yes", returning: firstVisit === "no", answers,
         heardFrom: firstVisit === "yes" ? heardFrom : "", referralChannel,
         ...(month ? { sessions: picks.map((p) => ({ date: p.date, minute: p.minute })) } : { date, minute: slot!.minute }) }),
     });
@@ -478,6 +481,13 @@ export default function BookingFlow({ practiceName, types, clinicians, insurers,
               <label className="bk-f"><span>Full name</span><input value={details.name} onChange={(e) => setDetails({ ...details, name: e.target.value })} autoFocus /></label>
               <label className="bk-f"><span>Email</span><input type="email" value={details.email} onChange={(e) => setDetails({ ...details, email: e.target.value })} placeholder="For your confirmation & reminders" /></label>
               <label className="bk-f"><span>Phone <em>(optional)</em></span><input value={details.phone} onChange={(e) => setDetails({ ...details, phone: e.target.value })} /></label>
+              {/* Couple services: capture the partner so both are on file, linked, and each gets their own intake. */}
+              {/couples|marriage|pre-?marital/i.test(type.name) && (
+                <>
+                  <label className="bk-f"><span>Partner&apos;s full name <em>(optional)</em></span><input value={partner.name} onChange={(e) => setPartner({ ...partner, name: e.target.value })} placeholder="So we set up both profiles" /></label>
+                  <label className="bk-f"><span>Partner&apos;s email <em>(optional)</em></span><input type="email" value={partner.email} onChange={(e) => setPartner({ ...partner, email: e.target.value })} placeholder="We&apos;ll send them their own intake" /></label>
+                </>
+              )}
               {/* A free consultation collects no payment, so don't ask. */}
               {type.price > 0 && (
                 <>

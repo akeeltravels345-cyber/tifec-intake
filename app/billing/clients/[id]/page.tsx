@@ -100,6 +100,11 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
       })()
     : null;
 
+  // The linked partner (couple services), for a "Partner: X" link on the record.
+  const partner = client.profile.partnerClientId
+    ? await getClient(client.profile.partnerClientId).then((p) => (p ? { id: p.id, name: `${p.first} ${p.last}`.trim() } : null)).catch(() => null)
+    : null;
+
   return (
     <>
       <Link href="/billing/clients" className="ls-back">← All clients</Link>
@@ -109,6 +114,7 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
         last={client.last}
         insurerId={client.insurerId}
         profile={client.profile}
+        partner={partner}
         seenBy={seesAll ? client.clinicianIds.map(clinName) : []}
         insurers={insurers.filter((i) => i.active).map((i) => ({ id: i.id, name: i.name, billStyle: i.billStyle }))}
         clinicians={client.clinicianIds.map((cid) => ({ id: cid, name: clinName(cid) }))}

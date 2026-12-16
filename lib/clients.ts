@@ -67,6 +67,10 @@ export interface ClientProfile {
   // A record of every email the system has sent this client (e.g. invoices), so
   // there's a paper trail on the record of what went out, to whom, and when.
   sentEmails?: SentEmail[];
+  // The linked partner's client id, for couple services (Marriage/Pre-Marital/
+  // Couples). Set on BOTH records so either profile links to the other. Kept here
+  // (in the JSON profile) so there's no schema change.
+  partnerClientId?: string;
 }
 
 /** One email the system sent to a client — the audit trail shown on their record. */
@@ -930,4 +934,17 @@ export async function updateClient(id: string, insurerId: string | null, profile
     await saveClientFields(id, insurerId, identityKey, profileEnc);
   }
   return getClient(id);
+}
+
+/** Link two client records as partners (couple services), writing each other's
+ *  id into both profiles' partnerClientId. Best-effort; idempotent. Returns true
+ *  once both point at each other. */
+export async function linkPartners(aId: string, bId: string): Promise<boolean> {
+  if (!aId || !bId || aId === bId) return false;
+  const [a, b] = await Promise.all([getClient(aId), getClient(bId)]);
+  if (!a || !b) return false;
+  if (a.profile.partnerClientId === bId && b.profile.partnerClientId === aId) return true;
+  await updateClient(aId, a.insurerId, { ...a.profile, partnerClientId: bId });
+  await updateClient(bId, b.insurerId, { ...b.profile, partnerClientId: aId });
+  return true;
 }

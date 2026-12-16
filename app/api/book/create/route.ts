@@ -2,12 +2,12 @@ import { NextResponse } from "next/server";
 import { randomBytes } from "crypto";
 import { CLINICIANS, getClinician, isBookableClinician } from "@/lib/clinicians";
 import { listAppointmentTypes, availableSlots, createAppointment, utcFromCayMinutes, findGroupSession, joinGroupSession, hasEarlierAppointment, type Appointment, type QuestionAnswer } from "@/lib/scheduling";
-import { assessClientIntake, intakeLinkPath, formShortLabel } from "@/lib/intakeRouting";
+import { assessClientIntake, intakeLinkPath, formShortLabel, isCoupleService } from "@/lib/intakeRouting";
 import { caymanHoliday } from "@/lib/caymanHolidays";
 import { caymanWhen } from "@/lib/caymanTime";
 import { attachVideoAndCalendar, sendIntakeInvite, sendBookingConfirmation } from "@/lib/bookingCore";
 import { portalToken } from "@/lib/portalAuth";
-import { addClients, clientInSystem } from "@/lib/clients";
+import { addClients, clientInSystem, linkPartners } from "@/lib/clients";
 import { notifyClinician } from "@/lib/notifications";
 
 export const dynamic = "force-dynamic";
@@ -47,6 +47,10 @@ export async function POST(req: Request) {
   const name = clean(body.name, 120);
   const email = clean(body.email, 160);
   const phone = clean(body.phone, 40);
+  // Couple services: the partner captured at booking (optional), so both are on
+  // file and linked from the start, and the partner gets their own DSM-5 now.
+  const partnerName = clean(body.partnerName, 120);
+  const partnerEmail = clean(body.partnerEmail, 160);
 
   // "Book several this month": a list of chosen open times, each booked only if
   // it's still free. Capped so the public page can't create an unbounded batch.
@@ -192,6 +196,17 @@ export async function POST(req: Request) {
   // appointment(s) to it, so a new booker gets a profile and an existing one links.
   const clientId = await ensureBookingClient(clinicianId, name, email, phone);
 
+  // Couple service with a partner given: create the partner's client record too,
+  // link the two profiles to each other, and record the partner on the appointment
+  // (so staff see them and the couples intake submission won't re-invite them).
+  const partnerValid = isCoupleService(type.name) && !!partnerName && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(partnerEmail);
+  if (partnerValid) {
+    answers.push({ questionId: "_partner_name", label: "Partner", value: partnerName });
+    answers.push({ questionId: "_partner_email", label: "Partner email", value: partnerEmail });
+    const partnerClientId = await ensureBookingClient(clinicianId, partnerName, partnerEmail, "");
+    if (clientId && partnerClientId) { try { await linkPartners(clientId, partnerClientId); } catch { /* best-effort */ } }
+  }
+
   const apptFields = {
     kind: "appointment" as const, clientId, clientName: name, clientEmail: email, clinicianId, typeId: type.id,
     mode, status: "booked" as const, source: "client" as const,
@@ -225,6 +240,11 @@ export async function POST(req: Request) {
   if (needsIntake) {
     const forms = missingForms.map((form) => ({ form, url: `${origin}${intakeLinkPath(clinicianId, form, coupleId || undefined)}` }));
     await sendIntakeInvite({ to: email, clientName: name, clinicianName, clinicianEmail: getClinician(clinicianId)?.email, serviceName: type.name, whenText: caymanWhen(appt.startAt), forms });
+    // Couple service: send the partner their OWN adult DSM-5 now (grouped by the
+    // same couple id), instead of waiting for the booker to file the joint intake.
+    if (partnerValid) {
+      await sendIntakeInvite({ to: partnerEmail, clientName: partnerName, clinicianName, clinicianEmail: getClinician(clinicianId)?.email, serviceName: type.name, whenText: caymanWhen(appt.startAt), forms: [{ form: "dsm5-level1-adult", url: `${origin}${intakeLinkPath(clinicianId, "dsm5-level1-adult", coupleId || undefined)}` }] });
+    }
   }
 
   // One "you're booked" confirmation. For a month booking it lists every booked

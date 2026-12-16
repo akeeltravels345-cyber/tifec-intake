@@ -75,10 +75,10 @@ function DosNote({ note, canEdit, onSave }: { note: string; canEdit: boolean; on
 }
 
 export default function ClientDetail({
-  id, first, last, insurerId, profile, seenBy, insurers, clinicians = [], activity, benefit = null, canEdit, canDelete = false, today = "", intakeForms = [], currentUserId = "", currentUserRole = "clinician", cptCodes = [], history = [],
+  id, first, last, insurerId, profile, partner = null, seenBy, insurers, clinicians = [], activity, benefit = null, canEdit, canDelete = false, today = "", intakeForms = [], currentUserId = "", currentUserRole = "clinician", cptCodes = [], history = [],
 }: {
   id: string; first: string; last: string; insurerId: string | null;
-  profile: ClientProfile; seenBy: string[];
+  profile: ClientProfile; partner?: { id: string; name: string } | null; seenBy: string[];
   insurers: { id: string; name: string; billStyle?: "claim" | "invoice" }[]; clinicians?: { id: string; name: string }[];
   activity: Activity[]; benefit?: BenefitSummary | null; canEdit: boolean; canDelete?: boolean; today?: string;
   intakeForms?: LinkedIntake[]; currentUserId?: string; currentUserRole?: string;
@@ -583,9 +583,10 @@ export default function ClientDetail({
     <div className="cd-wrap">
       <div className="cd-head">
         <div>
-          <h1 className="cd-name">{first} {last}</h1>
+          <h1 className="cd-name">{first} {last}{partner && <span className="couple-tag" style={{ marginLeft: 10, verticalAlign: "middle" }}>👥 Couple</span>}</h1>
           <div className="cd-sub">
             {profile.dob ? `Born ${profile.dob}` : "No date of birth on file"}
+            {partner && <> · partner <a href={`/billing/clients/${partner.id}`} style={{ fontWeight: 600 }}>{partner.name}</a></>}
             {seenBy.length > 0 && <> · seen by {seenBy.join(", ")}</>}
           </div>
         </div>

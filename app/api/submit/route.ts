@@ -3,7 +3,7 @@ import { getClinician } from "@/lib/clinicians";
 import { buildSections, fieldVisible, templateLabel } from "@/lib/forms";
 import { encrypt, secureToken, randomId } from "@/lib/crypto";
 import { insertSubmission } from "@/lib/db";
-import { addClients, type ClientInput } from "@/lib/clients";
+import { addClients, linkPartners, type ClientInput } from "@/lib/clients";
 import type { ClientProfile } from "@/lib/clients";
 import { sendNotification } from "@/lib/email";
 import { getAppointmentByCoupleId, listAppointmentTypes } from "@/lib/scheduling";
@@ -60,12 +60,14 @@ async function invitePartnersToDsm5(
   ].filter((p) => p.name && p.email);
   if (partners.length === 0) return;
 
-  // Who booked? They already received their DSM-5 at booking, so skip them.
-  let bookerEmail = "", serviceName = "your appointment", whenText = "";
+  // Who booked, and who was captured as the partner at booking? Both already got
+  // their DSM-5 at booking, so skip them to avoid a duplicate invite.
+  let bookerEmail = "", partnerBookedEmail = "", serviceName = "your appointment", whenText = "";
   if (coupleId) {
     const appt = await getAppointmentByCoupleId(coupleId);
     if (appt) {
       bookerEmail = (appt.clientEmail || "").trim().toLowerCase();
+      partnerBookedEmail = ((appt.answers || []).find((a) => a.questionId === "_partner_email")?.value || "").trim().toLowerCase();
       const type = (await listAppointmentTypes()).find((t) => t.id === appt.typeId);
       serviceName = type?.name || serviceName;
       whenText = appt.startAt ? caymanWhen(appt.startAt) : "";
@@ -73,7 +75,9 @@ async function invitePartnersToDsm5(
   }
 
   for (const p of partners) {
-    if (bookerEmail && p.email.toLowerCase() === bookerEmail) continue; // booker already invited
+    const pe = p.email.toLowerCase();
+    if (bookerEmail && pe === bookerEmail) continue; // booker already invited
+    if (partnerBookedEmail && pe === partnerBookedEmail) continue; // partner invited at booking
     const { first, last } = splitName(p.name);
     try {
       const hits = await findIntakeForClient(first, last, undefined, p.email);
@@ -165,7 +169,18 @@ export async function POST(req: Request) {
   // fail or slow the client's submission (which is already safely saved).
   try {
     const inputs = clientsFromAnswers(answers);
-    if (inputs.length) await addClients(clinician.id, inputs);
+    if (inputs.length) {
+      const { ids } = await addClients(clinician.id, inputs);
+      // Couples intake carries both partners — link the two records to each other
+      // so either profile shows (and links to) their partner. Match by each
+      // partner's own email so linking is correct regardless of input order.
+      if (formKey === "couples") {
+        const idByEmail = (em: string) => { if (!em) return null; const i = inputs.findIndex((x) => (x.profile?.email || "").toLowerCase() === em); return i >= 0 ? ids[i] : null; };
+        const hisId = idByEmail((answers.his_email || "").trim().toLowerCase());
+        const herId = idByEmail((answers.hers_email || "").trim().toLowerCase());
+        if (hisId && herId) await linkPartners(hisId, herId);
+      }
+    }
   } catch (err) {
     console.error("intake -> client sync failed:", err);
   }
