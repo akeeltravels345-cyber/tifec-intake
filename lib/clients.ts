@@ -74,10 +74,16 @@ export interface ClientProfile {
 }
 
 /** One email the system sent to a client — the audit trail shown on their record. */
+// Every email the system sends a client is logged here. Billing kinds carry the
+// invoice/payer fields; the scheduling/system kinds just carry subject + status.
+export type SentEmailKind =
+  | "invoice" | "claim"                                   // billing
+  | "booking" | "intake" | "reminder" | "reschedule"      // scheduling
+  | "cancel" | "waitlist" | "birthday" | "portal" | "other";
 export interface SentEmail {
   id: string;
   at: string;                 // ISO timestamp
-  kind: "invoice" | "claim";  // what was sent (room to grow)
+  kind: SentEmailKind;        // what was sent
   to: string;                 // recipient address at the time
   subject: string;
   invoiceNo?: string;
@@ -913,6 +919,34 @@ export async function recordSentEmail(id: string, entry: Omit<SentEmail, "id" | 
   const row: SentEmail = { id: randomId(), at: new Date().toISOString(), ...entry };
   const list = [...(client.profile.sentEmails ?? []), row];
   return updateClient(id, client.insurerId, { ...client.profile, sentEmails: list });
+}
+
+/** The client-hub id whose own email (or guardian email) matches, or null.
+ *  First match wins — fine for the usual distinct-email case; pass an explicit
+ *  clientId where siblings may share a guardian address. Read-only. */
+export async function findClientIdByEmail(email: string): Promise<string | null> {
+  const want = (email || "").trim().toLowerCase();
+  if (!want) return null;
+  try {
+    for (const c of await loadStoredClients()) {
+      const p = decodeProfile(c.profileEnc);
+      if ([p.email, p.guardian?.email].some((e) => (e || "").trim().toLowerCase() === want)) return c.id;
+    }
+  } catch { /* store unreachable */ }
+  return null;
+}
+
+/** Log a system email to a client's record (the unified "Emails sent" history).
+ *  Attaches by clientId when known, else resolves by recipient address; if no
+ *  client record matches, it's simply not logged. Best-effort: never throws. */
+export async function logClientEmail(entry: {
+  to: string; kind: SentEmailKind; subject: string; ok: boolean; reason?: string; clientId?: string | null; byName?: string;
+}): Promise<void> {
+  try {
+    const id = (entry.clientId && (await getClient(entry.clientId))) ? entry.clientId : await findClientIdByEmail(entry.to);
+    if (!id) return;
+    await recordSentEmail(id, { kind: entry.kind, to: entry.to, subject: entry.subject, byId: "", byName: entry.byName || "System", ok: entry.ok, reason: entry.reason });
+  } catch { /* logging must never break a send */ }
 }
 
 /** Edit a client's usual insurer + profile (biller/clinician editing a record). */

@@ -3799,6 +3799,47 @@ textarea.tm-in { resize: vertical; line-height: 1.55; }
   .tm-banner { animation: none; transform: translate(-50%, 0); }
 }
 
+/* Team announcement popup — a live notice that pops to everyone, then expires
+   24h after posting (see components/team/NoticePopup.tsx). */
+.np-scrim {
+  position: fixed; inset: 0; z-index: 120;
+  display: flex; align-items: center; justify-content: center; padding: 20px;
+  background: rgba(20, 24, 33, .46); backdrop-filter: blur(2px);
+  animation: np-fade .2s ease both;
+}
+.np-card {
+  width: min(460px, 100%); background: var(--card); color: var(--ink);
+  border: 1px solid var(--edge); border-radius: 18px; padding: 22px 22px 18px;
+  box-shadow: 0 24px 60px rgba(20,24,33,.28);
+  animation: np-pop .34s cubic-bezier(.22,1,.36,1) both;
+}
+.np-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.np-badge {
+  display: inline-flex; align-items: center; gap: 6px;
+  background: var(--brand-tint); color: var(--brand-dark);
+  border-radius: 999px; padding: 5px 11px; font: 700 11.5px "Open Sans", system-ui, sans-serif;
+  letter-spacing: .02em; text-transform: uppercase;
+}
+.np-x { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 16px; padding: 4px 6px; line-height: 1; }
+.np-x:hover { color: var(--ink); }
+.np-title { font: 700 20px "Newsreader", Georgia, serif; margin: 0 0 8px; line-height: 1.2; color: var(--ink); }
+.np-when { font-size: 13px; color: var(--brand-dark); font-weight: 600; margin: 0 0 10px; }
+.np-body { font-size: 14.5px; line-height: 1.6; color: var(--ink); margin: 0 0 14px; white-space: pre-wrap; max-height: 44vh; overflow: auto; }
+.np-meta { font-size: 12.5px; color: var(--muted); margin: 0 0 16px; }
+.np-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.np-link { font-size: 13px; font-weight: 600; color: var(--brand); text-decoration: none; }
+.np-link:hover { text-decoration: underline; }
+.np-go {
+  background: var(--brand); color: #fff; border: none; cursor: pointer;
+  border-radius: 10px; padding: 9px 18px; font: 600 13.5px "Open Sans", system-ui, sans-serif;
+}
+.np-go:hover { background: var(--brand-dark); }
+.np-go:disabled { opacity: .6; cursor: default; }
+.np-more { margin: 12px 0 0; font-size: 12px; color: var(--muted); text-align: center; }
+@keyframes np-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes np-pop { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@media (prefers-reduced-motion: reduce) { .np-scrim, .np-card { animation: none; } }
+
 /* Sound toggle inside the notifications panel. */
 .tm-bellhead { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .tm-bellhead .snd {

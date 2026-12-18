@@ -112,7 +112,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Sorry, that session just filled. Please pick another." }, { status: 409 });
     }
     // A group attendee is still a client — give them the hub record too.
-    await ensureBookingClient(clinicianId, name, email, phone);
+    const seatClientId = await ensureBookingClient(clinicianId, name, email, phone);
     const origin = (process.env.APP_URL || new URL(req.url).origin).replace(/\/$/, "");
     const clinicianName = getClinician(clinicianId)?.name || "your clinician";
 
@@ -122,11 +122,11 @@ export async function POST(req: Request) {
     const coupleId = missingForms.includes("couples") ? randomBytes(6).toString("hex") : null;
     if (needsIntake) {
       const forms = missingForms.map((form) => ({ form, url: `${origin}${intakeLinkPath(clinicianId, form, coupleId || undefined)}` }));
-      await sendIntakeInvite({ to: email, clientName: name, clinicianName, clinicianEmail: getClinician(clinicianId)?.email, serviceName: type.name, whenText: caymanWhen(session.startAt), forms });
+      await sendIntakeInvite({ to: email, clientName: name, clinicianName, clinicianEmail: getClinician(clinicianId)?.email, serviceName: type.name, whenText: caymanWhen(session.startAt), forms, clientId: seatClientId });
     }
     await sendBookingConfirmation({
       id: session.id, startAt: session.startAt, endAt: session.endAt,
-      to: email, clientName: name, serviceName: type.name, clinicianName, clinicianEmail: getClinician(clinicianId)?.email,
+      to: email, clientName: name, serviceName: type.name, clinicianName, clinicianEmail: getClinician(clinicianId)?.email, clientId: seatClientId,
       whenText: caymanWhen(session.startAt), mode: session.mode, locationOrLink: session.locationOrLink,
       manageUrl: "", // a group attendee must not get the session's cancel link
       portalUrl: `${origin}/portal/${portalToken(email)}`,
@@ -200,10 +200,11 @@ export async function POST(req: Request) {
   // link the two profiles to each other, and record the partner on the appointment
   // (so staff see them and the couples intake submission won't re-invite them).
   const partnerValid = isCoupleService(type.name) && !!partnerName && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(partnerEmail);
+  let partnerClientId: string | null = null;
   if (partnerValid) {
     answers.push({ questionId: "_partner_name", label: "Partner", value: partnerName });
     answers.push({ questionId: "_partner_email", label: "Partner email", value: partnerEmail });
-    const partnerClientId = await ensureBookingClient(clinicianId, partnerName, partnerEmail, "");
+    partnerClientId = await ensureBookingClient(clinicianId, partnerName, partnerEmail, "");
     if (clientId && partnerClientId) { try { await linkPartners(clientId, partnerClientId); } catch { /* best-effort */ } }
   }
 
@@ -239,11 +240,11 @@ export async function POST(req: Request) {
   // Auto-email the outstanding intake link(s) once (per client, not per session).
   if (needsIntake) {
     const forms = missingForms.map((form) => ({ form, url: `${origin}${intakeLinkPath(clinicianId, form, coupleId || undefined)}` }));
-    await sendIntakeInvite({ to: email, clientName: name, clinicianName, clinicianEmail: getClinician(clinicianId)?.email, serviceName: type.name, whenText: caymanWhen(appt.startAt), forms });
+    await sendIntakeInvite({ to: email, clientName: name, clinicianName, clinicianEmail: getClinician(clinicianId)?.email, serviceName: type.name, whenText: caymanWhen(appt.startAt), forms, clientId });
     // Couple service: send the partner their OWN adult DSM-5 now (grouped by the
     // same couple id), instead of waiting for the booker to file the joint intake.
     if (partnerValid) {
-      await sendIntakeInvite({ to: partnerEmail, clientName: partnerName, clinicianName, clinicianEmail: getClinician(clinicianId)?.email, serviceName: type.name, whenText: caymanWhen(appt.startAt), forms: [{ form: "dsm5-level1-adult", url: `${origin}${intakeLinkPath(clinicianId, "dsm5-level1-adult", coupleId || undefined)}` }] });
+      await sendIntakeInvite({ to: partnerEmail, clientName: partnerName, clinicianName, clinicianEmail: getClinician(clinicianId)?.email, serviceName: type.name, whenText: caymanWhen(appt.startAt), forms: [{ form: "dsm5-level1-adult", url: `${origin}${intakeLinkPath(clinicianId, "dsm5-level1-adult", coupleId || undefined)}` }], clientId: partnerClientId });
     }
   }
 
@@ -251,7 +252,7 @@ export async function POST(req: Request) {
   // session, notes any that couldn't be reserved, and the .ics carries them all.
   await sendBookingConfirmation({
     id: appt.id, startAt: appt.startAt, endAt: appt.endAt,
-    to: email, clientName: name, serviceName: type.name, clinicianName, clinicianEmail: getClinician(clinicianId)?.email,
+    to: email, clientName: name, serviceName: type.name, clinicianName, clinicianEmail: getClinician(clinicianId)?.email, clientId,
     whenText: caymanWhen(appt.startAt), mode, locationOrLink: appt.locationOrLink,
     manageUrl: `${origin}/book/manage?preview=${PREVIEW}&id=${appt.id}`,
     portalUrl: `${origin}/portal/${portalToken(email)}`,

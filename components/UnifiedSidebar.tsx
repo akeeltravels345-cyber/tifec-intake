@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import type { SidebarData } from "@/lib/sidebarData";
 import NotificationBell from "@/components/team/NotificationBell";
+import NoticePopup from "@/components/team/NoticePopup";
 
 const S = (d: React.ReactNode) => (<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">{d}</svg>);
 const IcToday = () => S(<><path d="M3 11l9-8 9 8" /><path d="M5 10v10h14V10" /></>);
@@ -207,6 +208,7 @@ export default function UnifiedSidebar({ data, isDev = false }: { data: SidebarD
 
   return (
     <>
+      <NoticePopup />
       <aside className="bo-side">
         <div className="bo-brandrow">
           <Link href={schedulingApp ? "/schedule" : "/today"} className="bo-brand">

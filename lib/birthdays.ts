@@ -79,13 +79,14 @@ export function birthdayEmailArgs(firstName: string, clinicianName?: string) {
   };
 }
 
-export async function sendBirthdayGreeting(to: string, firstName: string, clinicianId?: string | null): Promise<boolean> {
+export async function sendBirthdayGreeting(to: string, firstName: string, clinicianId?: string | null, clientId?: string | null): Promise<boolean> {
   if (!to) return false;
   const clin = clinicianId ? getClinician(clinicianId) : undefined;
   const res = await sendBrandedEmail(to, `Happy Birthday, ${firstName || "from TIFEC"}! \u{1F389}`, {
     ...birthdayEmailArgs(firstName, clin?.name),
     footerNote: "Sent with warm wishes from The Institute for Essential Care.",
     replyTo: clin?.email ? { name: clin.name, email: clin.email } : undefined,
+    log: { kind: "birthday", clientId },
   });
   return res.sent;
 }

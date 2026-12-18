@@ -12,7 +12,7 @@ const organizerEmail = () => process.env.SMTP_FROM || process.env.SMTP_USER || u
 
 export interface RescheduleNotice {
   to: string; clientName: string; serviceName: string; clinicianName: string; clinicianEmail?: string;
-  id: string; startAt: string; endAt: string; location?: string;
+  id: string; startAt: string; endAt: string; location?: string; clientId?: string | null;
 }
 
 /** Email the client that their appointment moved, with an updated calendar
@@ -35,6 +35,7 @@ export async function notifyClientReschedule(a: RescheduleNotice): Promise<void>
       ],
       outro: "Need to change it again? Manage your booking from the link in your original confirmation, or reply to this email. We look forward to seeing you.",
       replyTo: a.clinicianEmail ? { name: a.clinicianName, email: a.clinicianEmail } : undefined,
+      log: { kind: "reschedule", clientId: a.clientId },
     }, { content: ics, method: "REQUEST", filename: "appointment.ics" });
   } catch { /* never block the change on email */ }
 }
@@ -45,7 +46,7 @@ export async function notifyClientReschedule(a: RescheduleNotice): Promise<void>
 export async function sendClientAppointmentReminder(a: {
   to: string; clientName: string; serviceName: string; clinicianId: string;
   id: string; startAt: string; mode: string; locationOrLink: string; origin: string;
-  when: "today" | "tomorrow";
+  when: "today" | "tomorrow"; clientId?: string | null;
 }): Promise<void> {
   if (!a.to) return;
   const clin = getClinician(a.clinicianId);
@@ -73,6 +74,7 @@ export async function sendClientAppointmentReminder(a: {
         ? (a.mode === "virtual" ? "You can join using the link above a few minutes before your time. Reply to this email if anything comes up." : "Please arrive a few minutes early. Reply to this email if anything comes up.")
         : "If you can no longer make it, please let us know as soon as possible so we can offer the time to someone else. Reply to this email with any questions.",
       replyTo: clin?.email ? { name: clinicianName, email: clin.email } : undefined,
+      log: { kind: "reminder", clientId: a.clientId },
     });
   } catch { /* a reminder must never throw */ }
 }
@@ -82,7 +84,7 @@ export async function sendClientAppointmentReminder(a: {
  *  choose a new time with the same clinician. Best-effort; never throws. */
 export async function notifyClientRebook(a: {
   to: string; clientName: string; serviceName: string; clinicianName: string;
-  clinicianId: string; typeId?: string | null; origin: string; wasStartAt: string; message?: string;
+  clinicianId: string; typeId?: string | null; origin: string; wasStartAt: string; message?: string; clientId?: string | null;
 }): Promise<void> {
   if (!a.to) return;
   // Include the service type so the booking page opens straight on the date/time
@@ -105,6 +107,7 @@ export async function notifyClientRebook(a: {
       buttons: [{ label: "Choose a new time", url: bookUrl }],
       outro: "Please pick a new time that suits you, or reply to this email and we'll be glad to help. Apologies again for the inconvenience.",
       replyTo: (() => { const e = getClinician(a.clinicianId)?.email; return e ? { name: a.clinicianName, email: e } : undefined; })(),
+      log: { kind: "cancel", clientId: a.clientId },
     });
   } catch { /* never block the cancellation on email */ }
 }
@@ -148,6 +151,7 @@ export async function offerFreedSlotToWaitlist(a: Appointment, origin: string): 
           note: "This time is open to everyone on the waitlist, so it goes to whoever claims it first. If it's already taken when you tap through, you'll stay on the list for the next opening.",
           outro: "If this time doesn't suit you, no action is needed and you'll keep your place on the waitlist.",
           replyTo: clinician?.email ? { name: clinicianName, email: clinician.email } : undefined,
+          log: { kind: "waitlist" },
         });
         await setWaitlistStatus(entryId, "offered");
         sent++;

@@ -48,11 +48,11 @@ async function notifyClientOfBooking(
   const coupleId = needsIntake && missingForms.includes("couples") ? (appt.coupleId || randomBytes(6).toString("hex")) : undefined;
   if (needsIntake) {
     const forms = missingForms.map((form) => ({ form, url: `${origin}${intakeLinkPath(appt.clinicianId, form, coupleId)}` }));
-    await sendIntakeInvite({ to: appt.clientEmail, clientName: appt.clientName, clinicianName, clinicianEmail: getClinician(appt.clinicianId)?.email, serviceName: type?.name || "your appointment", whenText: caymanWhen(appt.startAt), forms });
+    await sendIntakeInvite({ to: appt.clientEmail, clientName: appt.clientName, clinicianName, clinicianEmail: getClinician(appt.clinicianId)?.email, serviceName: type?.name || "your appointment", whenText: caymanWhen(appt.startAt), forms, clientId: appt.clientId });
   }
   await sendBookingConfirmation({
     id: appt.id, startAt: appt.startAt, endAt: appt.endAt,
-    to: appt.clientEmail, clientName: appt.clientName, serviceName: type?.name || "your appointment", clinicianName, clinicianEmail: getClinician(appt.clinicianId)?.email,
+    to: appt.clientEmail, clientName: appt.clientName, serviceName: type?.name || "your appointment", clinicianName, clinicianEmail: getClinician(appt.clinicianId)?.email, clientId: appt.clientId,
     whenText: caymanWhen(appt.startAt), mode: appt.mode, locationOrLink: appt.locationOrLink,
     manageUrl: `${origin}/book/manage?preview=peek&id=${appt.id}`,
     portalUrl: `${origin}/portal/${portalToken(appt.clientEmail)}`,
@@ -271,7 +271,7 @@ export async function POST(req: Request) {
       try {
         await sendBookingConfirmation({
           id: appt.id, startAt: appt.startAt, endAt: appt.endAt,
-          to: appt.clientEmail, clientName: appt.clientName, serviceName: type?.name || "your appointment", clinicianName, clinicianEmail: getClinician(appt.clinicianId)?.email,
+          to: appt.clientEmail, clientName: appt.clientName, serviceName: type?.name || "your appointment", clinicianName, clinicianEmail: getClinician(appt.clinicianId)?.email, clientId: appt.clientId,
           whenText: caymanWhen(appt.startAt), mode: appt.mode, locationOrLink: appt.locationOrLink,
           manageUrl: `${origin}/book/manage?preview=peek&id=${appt.id}`,
           portalUrl: `${origin}/portal/${portalToken(appt.clientEmail)}`,
@@ -345,7 +345,7 @@ export async function POST(req: Request) {
         try {
           await sendBookingConfirmation({
             id: appt.id, startAt: appt.startAt, endAt: appt.endAt,
-            to: appt.clientEmail, clientName: appt.clientName, serviceName: type?.name || "your appointment", clinicianName, clinicianEmail: getClinician(appt.clinicianId)?.email,
+            to: appt.clientEmail, clientName: appt.clientName, serviceName: type?.name || "your appointment", clinicianName, clinicianEmail: getClinician(appt.clinicianId)?.email, clientId: appt.clientId,
             whenText: caymanWhen(appt.startAt), mode: appt.mode, locationOrLink: appt.locationOrLink,
             manageUrl: `${origin}/book/manage?preview=peek&id=${appt.id}`,
             portalUrl: `${origin}/portal/${portalToken(appt.clientEmail)}`,
@@ -391,7 +391,7 @@ export async function POST(req: Request) {
         await notifyClientReschedule({
           to: appt.clientEmail, clientName: appt.clientName, serviceName: type?.name || "Appointment",
           clinicianName: getClinician(appt.clinicianId)?.name || "your clinician", clinicianEmail: getClinician(appt.clinicianId)?.email,
-          id: appt.id, startAt: appt.startAt, endAt: appt.endAt, location: loc,
+          id: appt.id, startAt: appt.startAt, endAt: appt.endAt, location: loc, clientId: appt.clientId,
         });
       }
       // Cancelling frees the Zoom / Meet meeting and removes the Google event.
@@ -432,7 +432,7 @@ export async function POST(req: Request) {
           to: existing.clientEmail, clientName: existing.clientName,
           serviceName: type?.name || "appointment", clinicianName: getClinician(existing.clinicianId)?.name || "your clinician",
           clinicianId: existing.clinicianId, typeId: existing.typeId, origin, wasStartAt: existing.startAt,
-          message: typeof body.message === "string" ? body.message : undefined,
+          message: typeof body.message === "string" ? body.message : undefined, clientId: existing.clientId,
         });
         emailed = true;
       }

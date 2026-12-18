@@ -28,6 +28,13 @@ export interface Activity {
 }
 
 const money = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+// Friendly label for an email-history entry's kind.
+const EMAIL_KIND_LABELS: Record<string, string> = {
+  invoice: "Invoice", claim: "Claim", booking: "Booking", intake: "Intake",
+  reminder: "Reminder", reschedule: "Reschedule", cancel: "Cancellation",
+  waitlist: "Waitlist", birthday: "Birthday", portal: "Portal link", other: "Email",
+};
+const emailKindLabel = (k: string) => EMAIL_KIND_LABELS[k] || "Email";
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 const fmtSize = (n?: number) => (!n ? "" : n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 const noteWhen = (iso: string) => { const d = iso.slice(0, 10); const t = iso.slice(11, 16); return t ? `${d} ${t}` : d; };
@@ -1164,17 +1171,17 @@ export default function ClientDetail({
           <span className="cd-foldchev">{showEmails ? "Hide ▾" : "Show ▸"}</span>
         </div>
         {showEmails && (<>
-        <p className="su-hint" style={{ margin: "0 0 8px" }}>Every invoice the system has emailed this client, most recent first.</p>
+        <p className="su-hint" style={{ margin: "0 0 8px" }}>Every email the system has sent this client, most recent first.</p>
         {sentEmails.length === 0 ? (
-          <p className="cd-emails-empty">Nothing emailed yet. When you send an invoice to this client, it&apos;s recorded here.</p>
+          <p className="cd-emails-empty">Nothing emailed yet. Every email the system sends this client (bookings, reminders, invoices and more) is recorded here.</p>
         ) : (
           <ul className="cd-emails">
             {sentEmails.map((e) => (
               <li key={e.id} className={e.ok ? "" : "failed"}>
                 <span className={`cd-em-badge ${e.ok ? "ok" : "bad"}`}>{e.ok ? "Sent" : "Failed"}</span>
                 <span className="cd-em-main">
-                  <span className="cd-em-subj">{e.subject}</span>
-                  <span className="cd-em-meta">{e.kind === "claim" ? "claim · " : ""}to {e.to}{e.payer ? ` · ${e.payer}` : ""}{e.invoiceNo ? ` · invoice ${e.invoiceNo}` : ""}{e.amount != null ? ` · ${money(e.amount)}` : ""}</span>
+                  <span className="cd-em-subj"><span style={{ display: "inline-block", fontSize: 10.5, fontWeight: 700, letterSpacing: ".03em", textTransform: "uppercase", color: "var(--muted, #7f8d90)", background: "var(--chip-bg, #eef2f1)", borderRadius: 5, padding: "1px 6px", marginRight: 7, verticalAlign: "middle" }}>{emailKindLabel(e.kind)}</span>{e.subject}</span>
+                  <span className="cd-em-meta">to {e.to}{e.payer ? ` · ${e.payer}` : ""}{e.invoiceNo ? ` · invoice ${e.invoiceNo}` : ""}{e.amount != null ? ` · ${money(e.amount)}` : ""}</span>
                   {!e.ok && e.reason && <span className="cd-em-reason">{e.reason}</span>}
                 </span>
                 <span className="cd-em-when">{fmtWhen(e.at)}<span className="cd-em-by">{e.byName}</span></span>

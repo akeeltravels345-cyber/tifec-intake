@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { getCurrentClinician } from "@/lib/auth";
 import { getClinician, isContact, isSystemAdmin } from "@/lib/clinicians";
-import { listNotices } from "@/lib/comms";
+import { listLiveNotices, dismissedNoticeIds } from "@/lib/comms";
 import { listDocMetaByPrefix } from "@/lib/clientDocs";
 import NoticeBoard from "@/components/team/NoticeBoard";
 
@@ -11,7 +11,10 @@ export default async function NoticesPage() {
   const me = await getCurrentClinician();
   if (!me) redirect("/login?next=/team/notices");
 
-  const notices = await listNotices();
+  // Only notices still within their 24h life (plus pinned / upcoming meetings),
+  // and hide any this person has already confirmed they've seen.
+  const [live, dismissed] = await Promise.all([listLiveNotices(), dismissedNoticeIds(me.id)]);
+  const notices = live.filter((n) => !dismissed.has(n.id));
   // The owner, the biller and the admin can post to the whole practice.
   const canPost = isContact(me.id);
 

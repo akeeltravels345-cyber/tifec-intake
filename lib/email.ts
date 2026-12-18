@@ -432,6 +432,7 @@ export interface ClientEmailArgs {
   footerNote?: string;                         // confidentiality line (defaults to the client wording)
   replyTo?: { name?: string; email?: string }; // where a client's reply goes (e.g. the booking clinician)
   signOffName?: string;                        // who signs off (defaults to the practice name)
+  log?: { kind: string; clientId?: string | null }; // record this send on the client's "Emails sent" history
   logoCid?: string;
 }
 
@@ -521,11 +522,25 @@ export async function sendBrandedEmail(to: string, subject: string, args: Client
       // A text/calendar alternative helps Gmail / Apple show an "add to calendar" chip.
       ...(ics ? { icalEvent: { method: ics.method, content: ics.content } } : {}),
     });
+    await logBrandedSend(args, to, subject, true);
     return { sent: true };
   } catch (err) {
     console.error("Client email failed:", err);
-    return { sent: false, reason: `send failed: ${err instanceof Error ? err.message : String(err)}` };
+    const reason = `send failed: ${err instanceof Error ? err.message : String(err)}`;
+    await logBrandedSend(args, to, subject, false, reason);
+    return { sent: false, reason };
   }
+}
+
+// Record a client-facing send on that client's "Emails sent" history, when the
+// caller opted in with `args.log`. Dynamic import avoids a static cycle, and it
+// never throws — logging must not affect the send result.
+async function logBrandedSend(args: ClientEmailArgs, to: string, subject: string, ok: boolean, reason?: string): Promise<void> {
+  if (!args.log) return;
+  try {
+    const { logClientEmail } = await import("./clients");
+    await logClientEmail({ to, kind: args.log.kind as never, subject, ok, reason, clientId: args.log.clientId });
+  } catch { /* never break a send on a logging hiccup */ }
 }
 
 // ---- Client-facing invoice email -------------------------------------------

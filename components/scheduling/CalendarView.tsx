@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Appointment, AppointmentType, AppointmentMode, AppointmentStatus, DayHours, DateOverride } from "@/lib/scheduling";
 import { getClinician } from "@/lib/clinicians";
+import AppointmentEmailHistory from "./AppointmentEmailHistory";
 
 interface Clin { id: string; name: string; }
 interface Insurer { id: string; name: string; }
@@ -1058,6 +1059,7 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
                       <div className="cvr-line muted">No previous appointments for this client</div>
                     )}
                   </div>
+                  <AppointmentEmailHistory apptId={a.id} />
                 </>
               )}
             </div>

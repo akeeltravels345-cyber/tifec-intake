@@ -41,7 +41,7 @@ export async function attachVideoAndCalendar(appt: Appointment, ctx: {
 // Email the client their outstanding intake link(s). Best-effort.
 export async function sendIntakeInvite(args: {
   to: string; clientName: string; clinicianName: string; clinicianEmail?: string; serviceName: string; whenText: string;
-  forms: { form: string; url: string }[];
+  forms: { form: string; url: string }[]; clientId?: string | null;
 }): Promise<void> {
   if (args.forms.length === 0) return;
   try {
@@ -57,6 +57,7 @@ export async function sendIntakeInvite(args: {
       buttons: args.forms.map((f) => ({ label: `Complete your ${formShortLabel(f.form as never)}`, url: f.url })),
       note: "Each form takes a few minutes and is kept confidential. If you have any trouble, just reply to this email.",
       replyTo: args.clinicianEmail ? { name: args.clinicianName, email: args.clinicianEmail } : undefined,
+      log: { kind: "intake", clientId: args.clientId },
     });
   } catch { /* never block a booking on email */ }
 }
@@ -66,7 +67,7 @@ export async function sendIntakeInvite(args: {
 // client's calendar in one go.
 export async function sendBookingConfirmation(args: {
   id: string; startAt: string; endAt: string;
-  to: string; clientName: string; serviceName: string; clinicianName: string; clinicianEmail?: string;
+  to: string; clientName: string; serviceName: string; clinicianName: string; clinicianEmail?: string; clientId?: string | null;
   whenText: string; mode: string; locationOrLink: string; manageUrl: string; intakeForms: string[];
   seriesDates?: string[];   // pretty "when" strings for each booked occurrence (>1 = a series)
   skippedDates?: string[];  // pretty strings for weeks that couldn't be booked
@@ -134,6 +135,7 @@ export async function sendBookingConfirmation(args: {
       note: notes.length ? notes.join(" ") : undefined,
       outro: "We look forward to seeing you.",
       replyTo: args.clinicianEmail ? { name: args.clinicianName, email: args.clinicianEmail } : undefined,
+      log: { kind: "booking", clientId: args.clientId },
     }, { content: ics, method: "REQUEST", filename: "appointment.ics" });
   } catch { /* never block a booking on email */ }
 }
