@@ -8,6 +8,7 @@ import { isSystemAdmin, inScheduleBeta } from "@/lib/clinicians";
 import FeatureSpotlight from "@/components/billing/FeatureSpotlight";
 import { getSubmissionsByClinician, listAccessLog } from "@/lib/db";
 import { listFeedback } from "@/lib/feedback";
+import { countPendingAutofix } from "@/lib/autofix";
 import { schedulingStats } from "@/lib/scheduling";
 import { unreadCount, listTickets, unreadNotifications } from "@/lib/comms";
 import { listSessions, getPracticeConfig } from "@/lib/billing";
@@ -131,11 +132,12 @@ export default async function TodayPage() {
   // Admin / creator Today: system health (crashes + broken links reported this
   // week), how the system's being used this month, and who's active. The things
   // the builder actually watches — not intake or billing ops.
-  let errCrash = 0, err404 = 0, apptsMonth = 0, seenMonth = 0, newClientsMonth = 0, noShowMonth = 0, activeStaff = 0;
+  let errCrash = 0, err404 = 0, apptsMonth = 0, seenMonth = 0, newClientsMonth = 0, noShowMonth = 0, activeStaff = 0, fixesPending = 0;
   if (admin) {
     const sinceWeek = Date.now() - 7 * 86400000;
     const ym2 = caymanYearMonth();
-    const [fb, sc, audit] = await Promise.all([listFeedback(500), schedulingStats(ym2.year, ym2.month), listAccessLog(400)]);
+    const [fb, sc, audit, fixes] = await Promise.all([listFeedback(500), schedulingStats(ym2.year, ym2.month), listAccessLog(400), countPendingAutofix()]);
+    fixesPending = fixes;
     for (const r of fb) {
       if (Date.parse(r.created_at) < sinceWeek) continue;
       if (r.category === "Auto-report: page crash") errCrash++;
@@ -183,6 +185,7 @@ export default async function TodayPage() {
     { label: "Team", desc: `${teamUnread > 0 ? `${teamUnread} unread · ` : ""}notices & messages`, href: "/team", icon: IC.team },
   ];
   const adminAttention: { label: string; href: string; tone?: "warn" }[] = [];
+  if (fixesPending > 0) adminAttention.push({ label: `${fixesPending} auto-fix${fixesPending === 1 ? "" : "es"} waiting for your approval`, href: "/admin", tone: "warn" });
   if (errTotal > 0) adminAttention.push({ label: `${errTotal} system error${errTotal === 1 ? "" : "s"} reported this week`, href: "/admin", tone: "warn" });
   if (openTickets > 0) adminAttention.push({ label: `${openTickets} ${openTickets === 1 ? "ticket needs" : "tickets need"} you`, href: "/team/tickets", tone: "warn" });
   if (teamUnread > 0) adminAttention.push({ label: `${teamUnread} unread message${teamUnread === 1 ? "" : "s"}`, href: "/team" });

@@ -33,7 +33,13 @@ export default function Error({ error, reset }: { error: Error & { digest?: stri
           <Link href="/today" className="back-link">← Back to Today</Link>
         </div>
       </div>
-      <ReportBroken kind="error" message={`${error.message}${error.digest ? ` (digest ${error.digest})` : ""}`} />
+      <ReportBroken
+        kind="error"
+        message={[
+          `${error.name || "Error"}: ${error.message}${error.digest ? ` (digest ${error.digest})` : ""}`,
+          (error.stack || "").split("\n").slice(1, 5).map((l) => l.trim()).filter(Boolean).join(" | "),
+        ].filter(Boolean).join("\n")}
+      />
     </div>
   );
 }
