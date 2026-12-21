@@ -105,14 +105,23 @@ export default function UnifiedSidebar({ data, isDev = false }: { data: SidebarD
     // The admin's own menu is intentionally lean: just their admin tools + team.
     // Billing / intake / clinician screens are reached by "viewing as" that role
     // via the switcher at the top of the sidebar — no duplicated menus here.
+    // The admin/creator menu is ordered around what the owner-builder watches:
+    // system health, tickets, how the app's used, and their own earnings — then
+    // team comms, then the occasional config/admin tools.
     groups = [
       { label: "", items: [uToday] },
-      { label: "Team", items: [uHipaa, uNotices, uMessages, uTickets] },
+      { label: "Watch", items: [
+        { href: "/admin", label: "System health", icon: IcKey, match: (p) => p === "/admin" },
+        uTickets,
+        { href: "/scheduling/reports", label: "Insights", icon: IcOverview, match: (p) => p.startsWith("/scheduling/reports") },
+        { href: "/billing/fees", label: "Earnings", icon: IcQueue, match: (p) => p.startsWith("/billing/fees") },
+      ] },
+      { label: "Team", items: [uNotices, uMessages] },
       { label: "Admin", items: [
+        { href: "/schedule", label: "Scheduling", icon: IcToday, match: (p) => p.startsWith("/schedule") || p.startsWith("/scheduling") },
         { href: "/billing/config", label: "Setup", icon: IcSetup, match: (p) => p.startsWith("/billing/config") },
         { href: "/billing/worklist", label: "Worklist", icon: IcWork, match: (p) => p.startsWith("/billing/worklist") },
-        { href: "/schedule", label: "Scheduling", icon: IcToday, match: (p) => p.startsWith("/schedule") || p.startsWith("/scheduling") },
-        { href: "/admin", label: "Logins & oversight", icon: IcKey, match: (p) => p === "/admin" },
+        uHipaa,
         uHandbook,
       ] },
     ];

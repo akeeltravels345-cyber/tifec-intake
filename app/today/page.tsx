@@ -6,7 +6,9 @@ import { getCurrentClinician } from "@/lib/auth";
 import { billingRoleOf, isOwner, isBiller, hasBillingBeta, devMode } from "@/lib/billingRole";
 import { isSystemAdmin, inScheduleBeta } from "@/lib/clinicians";
 import FeatureSpotlight from "@/components/billing/FeatureSpotlight";
-import { getSubmissionsByClinician } from "@/lib/db";
+import { getSubmissionsByClinician, listAccessLog } from "@/lib/db";
+import { listFeedback } from "@/lib/feedback";
+import { schedulingStats } from "@/lib/scheduling";
 import { unreadCount, listTickets, unreadNotifications } from "@/lib/comms";
 import { listSessions, getPracticeConfig } from "@/lib/billing";
 import { insurancePortion, collectedAtVisit, selfPayOutstanding, collectedInMonth } from "@/lib/billingCalc";
@@ -126,6 +128,26 @@ export default async function TodayPage() {
   const feeEarned = r2((collectedAll * feePct) / 100);
   const feeOutstanding = r2((outstandingAll * feePct) / 100);
 
+  // Admin / creator Today: system health (crashes + broken links reported this
+  // week), how the system's being used this month, and who's active. The things
+  // the builder actually watches — not intake or billing ops.
+  let errCrash = 0, err404 = 0, apptsMonth = 0, seenMonth = 0, newClientsMonth = 0, noShowMonth = 0, activeStaff = 0;
+  if (admin) {
+    const sinceWeek = Date.now() - 7 * 86400000;
+    const ym2 = caymanYearMonth();
+    const [fb, sc, audit] = await Promise.all([listFeedback(500), schedulingStats(ym2.year, ym2.month), listAccessLog(400)]);
+    for (const r of fb) {
+      if (Date.parse(r.created_at) < sinceWeek) continue;
+      if (r.category === "Auto-report: page crash") errCrash++;
+      else if (r.category === "Auto-report: broken link (404)") err404++;
+    }
+    apptsMonth = sc.total; seenMonth = sc.seen; newClientsMonth = sc.newClients; noShowMonth = sc.noShow;
+    const active = new Set<string>();
+    for (const a of audit) if (a.action === "login" && Date.parse(a.at) >= sinceWeek) active.add(a.clinician_id);
+    activeStaff = active.size;
+  }
+  const errTotal = errCrash + err404;
+
   // The single most useful next action for this person.
   const startHere = owner
     ? { title: "Where the practice's money sits this month", body: "Every dollar charged is in one of three places below — nothing to reconcile.", href: "/billing/overview", cta: "Open the business overview" }
@@ -152,6 +174,21 @@ export default async function TodayPage() {
   if (teamUnread > 0) attention.push({ label: `${teamUnread} unread message${teamUnread === 1 ? "" : "s"}`, href: "/team" });
   if (noteCount > 0) attention.push({ label: `${noteCount} notice${noteCount === 1 ? "" : "s"} on the board`, href: "/team" });
 
+  // Admin / creator areas + attention: system health, tickets, usage, team —
+  // not intake or billing ops.
+  const adminAreas: { label: string; desc: string; href: string; icon: ReactNode }[] = [
+    { label: "System health", desc: `${errTotal > 0 ? `${errTotal} this week · ` : ""}errors, logins, oversight`, href: "/admin", icon: IC.setup },
+    { label: "Tickets", desc: `${openTicketsAll} open · reported issues`, href: "/team/tickets", icon: IC.team },
+    { label: "Usage & insights", desc: `${apptsMonth} appts · ${noShowMonth} no-show${noShowMonth === 1 ? "" : "s"} · ${activeStaff} staff active this week`, href: "/scheduling/reports", icon: IC.billing },
+    { label: "Team", desc: `${teamUnread > 0 ? `${teamUnread} unread · ` : ""}notices & messages`, href: "/team", icon: IC.team },
+  ];
+  const adminAttention: { label: string; href: string; tone?: "warn" }[] = [];
+  if (errTotal > 0) adminAttention.push({ label: `${errTotal} system error${errTotal === 1 ? "" : "s"} reported this week`, href: "/admin", tone: "warn" });
+  if (openTickets > 0) adminAttention.push({ label: `${openTickets} ${openTickets === 1 ? "ticket needs" : "tickets need"} you`, href: "/team/tickets", tone: "warn" });
+  if (teamUnread > 0) adminAttention.push({ label: `${teamUnread} unread message${teamUnread === 1 ? "" : "s"}`, href: "/team" });
+
+  const shownAreas = admin ? adminAreas : areas;
+  const shownAttention = admin ? adminAttention : attention;
 
   return (
     <div className="biz">
@@ -196,27 +233,27 @@ export default async function TodayPage() {
             <div className="today-secrow"><span className="bo-lab">Your numbers</span></div>
             <div className="today-nums">
               <Link href="/billing/fees" className="today-num link">
-                <div className="k">Fee earned this month</div>
+                <div className="k">You earned this month</div>
                 <div className="v">{money(feeThisMonth)}</div>
                 <div className="s">{feePct}% of {money(collectedThisMonth)} collected in {feeMonthLabel} · history →</div>
               </Link>
-              <div className="today-num owe">
-                <div className="k">Fee still to come</div>
-                <div className="v">{money(feeOutstanding)}</div>
-                <div className="s">{feePct}% of {money(outstandingAll)} not yet collected</div>
-              </div>
-              <div className="today-num total">
-                <div className="k">Total when all settles</div>
-                <div className="v">{money(r2(feeEarned + feeOutstanding))}</div>
-                <div className="s">earned + outstanding</div>
-              </div>
+              <Link href="/admin" className={`today-num link${errTotal > 0 ? " owe" : ""}`}>
+                <div className="k">System errors this week</div>
+                <div className="v">{errTotal}</div>
+                <div className="s">{errCrash} crash{errCrash === 1 ? "" : "es"} · {err404} broken link{err404 === 1 ? "" : "s"} →</div>
+              </Link>
+              <Link href="/scheduling/reports" className="today-num link">
+                <div className="k">Appointments this month</div>
+                <div className="v">{apptsMonth}</div>
+                <div className="s">{seenMonth} seen · {newClientsMonth} new client{newClientsMonth === 1 ? "" : "s"} · insights →</div>
+              </Link>
               <Link href="/team/tickets" className="today-num link">
                 <div className="k">Tickets on you</div>
                 <div className="v">{openTickets}</div>
                 <div className="s">{openTicketsAll} open across the team →</div>
               </Link>
             </div>
-            {feePct === 0 && <p className="today-feenote">Set your platform processing fee % in <Link href="/billing/config">Setup</Link> to see these fill in.</p>}
+            {feePct === 0 && <p className="today-feenote">Set your platform processing fee % in <Link href="/billing/config">Setup</Link> to see your earnings.</p>}
           </>
         )}
 
@@ -229,7 +266,7 @@ export default async function TodayPage() {
         {/* Areas */}
         <div className="today-secrow"><span className="bo-lab">Your areas</span></div>
         <div className="today-areas">
-          {areas.map((a) => (
+          {shownAreas.map((a) => (
             <Link key={a.label} href={a.href} className="today-area">
               <span className="today-area-ic">{a.icon}</span>
               <span className="today-area-name">{a.label}</span>
@@ -239,11 +276,11 @@ export default async function TodayPage() {
         </div>
 
         {/* Needs attention */}
-        {attention.length > 0 && (
+        {shownAttention.length > 0 && (
           <>
             <div className="today-secrow"><span className="bo-lab">Needs attention</span></div>
             <div className="bo-card today-attn">
-              {attention.map((a, i) => (
+              {shownAttention.map((a, i) => (
                 <Link key={i} href={a.href} className={`today-attn-row${a.tone === "warn" ? " warn" : ""}`}>
                   <span className="today-attn-dot" />{a.label}<span className="today-attn-go">→</span>
                 </Link>
