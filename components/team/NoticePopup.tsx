@@ -60,8 +60,10 @@ export default function NoticePopup() {
       const list: LiveNotice[] = (await r.json()).notices ?? [];
       pruneSeen(new Set(list.map((n) => n.id)));
       // Oldest first so people read announcements in the order they were posted.
+      // Skip my own, ones I've already acknowledged (server truth, so it won't
+      // re-pop on another device), and ones dismissed on this browser.
       const toShow = list
-        .filter((n) => !n.mine && !wasSeen(n.id))
+        .filter((n) => !n.mine && !n.iAcked && !wasSeen(n.id))
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
       setQueue(toShow);
     } catch { /* offline; the next tick catches up */ }
@@ -91,13 +93,20 @@ export default function NoticePopup() {
 
   async function acknowledge() {
     setBusy(true);
+    const noticeId = current.id;
     try {
       await fetch("/api/comms", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "notice:ack", id: current.id, response: current.eventAt ? "I'll be there" : "Got it" }),
+        body: JSON.stringify({ action: "notice:ack", id: noticeId, response: current.eventAt ? "I'll be there" : "Got it" }),
       });
     } catch { /* best effort — still dismiss locally */ }
-    markSeen(current.id);
+    // Acknowledging means it's been seen: record the dismissal server-side too,
+    // so it never pops again on any device (not just this browser).
+    fetch("/api/comms", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "notice:dismiss", id: noticeId }),
+    }).catch(() => { /* local dismiss already applied */ });
+    markSeen(noticeId);
     setBusy(false);
     next();
   }
@@ -116,7 +125,7 @@ export default function NoticePopup() {
         <p className="np-body">{current.body}</p>
         <div className="np-meta">Posted by {current.author}</div>
         <div className="np-actions">
-          <Link href="/team/notices" className="np-link" onClick={() => markSeen(current.id)}>Open notice board</Link>
+          <Link href="/team/notices" className="np-link" onClick={dismiss}>Open notice board</Link>
           {needsAck
             ? <button className="np-go" onClick={acknowledge} disabled={busy}>{current.eventAt ? "I'll be there" : "Got it"}</button>
             : <button className="np-go" onClick={dismiss} disabled={busy}>Got it</button>}
