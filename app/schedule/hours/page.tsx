@@ -5,6 +5,7 @@ import { CLINICIANS } from "@/lib/clinicians";
 import { getAvailability } from "@/lib/scheduling";
 import AvailabilityManager from "@/components/scheduling/AvailabilityManager";
 import { seesAllSchedule, isTreatingClinician } from "../layout";
+import ScheduleTabs from "@/components/scheduling/ScheduleTabs";
 
 export const dynamic = "force-dynamic";
 
@@ -27,8 +28,8 @@ export default async function MyHoursPage() {
     : { clinicianId: "", weekly: [], overrides: [], minNoticeHours: 12, bookAheadDays: 60, maxPerDay: 0, slotIntervalMin: 30, busyFeeds: [], updatedAt: "" };
 
   return (
-    <div className="sh-wrap">
-      <div className="sh-bar"><a className="sh-back" href="/schedule">← Back to my agenda</a></div>
+    <div className="sh-wrap sched-page">
+      <ScheduleTabs me={user.clinician} active="availability" seesAll={seesAllSchedule(user.clinician)} />
       <AvailabilityManager clinicians={visible.map((c) => ({ id: c.id, name: c.name }))} selectedId={selectedId} initial={initial} />
     </div>
   );

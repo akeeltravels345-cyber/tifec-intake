@@ -6065,3 +6065,62 @@ body:has(.mapp) .sitefoot { display: none !important; }
 .mnot-empty { text-align: center; color: #9aa4a7; padding: 48px 24px; }
 .mnot-empty svg { color: #c4ccce; margin-bottom: 12px; }
 .mnot-empty p { font-size: 14px; line-height: 1.5; max-width: 260px; margin: 0 auto; }
+
+/* ==========================================================================
+   Schedule redesign (Dec 2026): one tab bar across the Schedule area, wider
+   pages, serif page titles, softer cards, and appointment details in a
+   right-hand drawer. Scoped to .sched-* / .sched-page / the calendar so no
+   other section changes. Remove this block to go back to the previous look.
+   ========================================================================== */
+.sched-tabs { max-width: 1040px; margin: 0 auto; padding: 24px 20px 0; }
+.sched-tabs.wide { max-width: none; padding: 20px 16px 0; }
+.sched-eyebrow { font-size: 12.5px; font-weight: 600; letter-spacing: .02em; color: var(--teal-deep); }
+.sched-nav { display: flex; flex-wrap: wrap; column-gap: 26px; row-gap: 4px; margin-top: 10px; border-bottom: 1px solid var(--line); }
+.biz .sched-nav a { display: inline-flex; align-items: center; gap: 6px; padding: 0 0 12px; margin-bottom: -1px; border-bottom: 2px solid transparent; font-size: 14px; font-weight: 600; color: var(--muted); text-decoration: none; white-space: nowrap; }
+.biz .sched-nav a:hover { color: var(--ink); }
+.biz .sched-nav a.on { color: var(--indigo); font-weight: 700; border-bottom-color: var(--indigo); }
+.sched-bdg { min-width: 18px; height: 18px; padding: 0 6px; box-sizing: border-box; border-radius: 999px; background: var(--amber); color: #fff; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+@media (max-width: 720px) {
+  .sched-nav { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .sched-nav::-webkit-scrollbar { display: none; }
+}
+
+/* Sub-pages: one shared width so the tabs and the page line up. */
+.sched-page .av, .sched-page .st, .sched-page .wl2, .sched-page .ss, .sched-page .sr, .sched-page .vc { max-width: 1040px; padding-top: 22px; }
+.sched-page .av-h1, .sched-page .st-h1, .sched-page .wl2-h1, .sched-page .ss-h1, .sched-page .sr-h1, .sched-page .vc-h1 {
+  font: 500 34px/1.15 "Newsreader", Georgia, serif; letter-spacing: -.01em; color: var(--ink); margin: 0 0 6px;
+}
+.sched-page .av-card, .sched-page .ss-card, .sched-page .sr-card, .sched-page .sr-tile, .sched-page .st-card, .sched-page .vc-card, .sched-page .ig-row {
+  border-radius: 16px; box-shadow: 0 1px 2px rgba(70,55,25,.03), 0 12px 30px rgba(70,55,25,.05);
+}
+.sched-page .sr-tile .sr-v { font-family: "Newsreader", serif; font-weight: 500; }
+
+/* Calendar: date range reads as the page title; rounder, softer blocks. */
+.cal-week { font: 500 30px/1.15 "Newsreader", Georgia, serif; letter-spacing: -.01em; }
+.cal-gridwrap { border-radius: 16px; box-shadow: 0 1px 2px rgba(70,55,25,.03), 0 12px 30px rgba(70,55,25,.05); }
+.cal-appt { border-radius: 8px; box-shadow: none; }
+
+/* Appointment details: a drawer from the right on desktop; phones keep the sheet. */
+@media (min-width: 760px) {
+  .cal-modal.cal-drawer { display: flex; justify-content: flex-end; align-items: stretch; padding: 0; background: rgba(35,42,61,.34); }
+  .cal-modal.cal-drawer .cal-sheet { max-width: 460px; height: 100%; max-height: none; border-radius: 0; border: 0; border-left: 1px solid var(--line); box-shadow: -20px 0 50px rgba(35,42,61,.18); }
+  /* In the narrower drawer, the intake picker gets its own line and the buttons wrap under it. */
+  .cal-modal.cal-drawer .cvr-actgroup { flex: 1 1 100%; }
+  .cal-modal.cal-drawer .cvr-actrow > .cvr-actbtn { flex: 0 0 auto; }
+}
+
+/* Schedule redesign, part 2: Waitlist "Openings that fit". */
+.wl2-open { margin-top: 28px; }
+.wl2-open h2 { font: 700 16px "Open Sans", sans-serif; margin: 0 0 4px; color: var(--ink); }
+.wl2-open .wl2-sub { margin-bottom: 14px; }
+.wl2-opengrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
+.wl2-opencard { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; display: flex; flex-direction: column; gap: 3px; box-shadow: 0 1px 2px rgba(70,55,25,.03), 0 12px 30px rgba(70,55,25,.05); }
+.wl2-openwhen { font-weight: 700; font-size: 14.5px; color: var(--ink); }
+.wl2-openwho { font-size: 12.5px; color: var(--muted); }
+.wl2-openfoot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; }
+.wl2-openfit { font-size: 12.5px; font-weight: 600; color: var(--teal-deep); min-width: 0; }
+.wl2-openfoot button { flex: none; font: 600 12px "Open Sans", sans-serif; border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 8px; padding: 7px 10px; min-height: 34px; cursor: pointer; }
+.wl2-openfoot button:hover { border-color: var(--teal); }
+
+/* Schedule redesign, part 3: section heading on the combined Insights page. */
+.sched-page .sr-section { font: 500 22px "Newsreader", Georgia, serif; color: var(--ink); margin: 30px 0 12px; }

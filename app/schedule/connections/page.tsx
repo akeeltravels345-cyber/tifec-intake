@@ -13,6 +13,7 @@ import { hasGoogleConnection } from "@/lib/videoConnections";
 import AgendaPref from "@/components/scheduling/AgendaPref";
 import PushToggle from "@/components/scheduling/PushToggle";
 import { seesAllSchedule, isTreatingClinician } from "../layout";
+import ScheduleTabs from "@/components/scheduling/ScheduleTabs";
 
 export const dynamic = "force-dynamic";
 
@@ -30,8 +31,8 @@ export default async function ConnectionsPage({ searchParams }: { searchParams: 
   const feedUrl = `${origin}${calendarFeedPath(me.id)}`;
 
   return (
-    <div className="sh-wrap">
-      <div className="sh-bar"><a className="sh-back" href="/schedule">← Back to my agenda</a></div>
+    <div className="sh-wrap sched-page">
+      <ScheduleTabs me={user.clinician} seesAll={seesAllSchedule(user.clinician)} />
       <VideoConnections
         initial={initial}
         configured={{ zoom: zoomOAuthConfigured(), google: googleOAuthConfigured() }}
