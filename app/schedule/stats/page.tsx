@@ -3,6 +3,7 @@ import { inScheduleBeta } from "@/lib/clinicians";
 import { getBillingUser } from "@/lib/billingRole";
 import { getClinician, CLINICIANS } from "@/lib/clinicians";
 import { schedulingStats, monthlyCapacityMinutes } from "@/lib/scheduling";
+import { waitlistStats } from "@/lib/waitlistOffers";
 import { caymanYearMonth } from "@/lib/caymanTime";
 import MonthNav from "@/components/billing/MonthNav";
 import { seesAllSchedule, isTreatingClinician } from "../layout";
@@ -28,9 +29,13 @@ export default async function StatsPage({ searchParams }: { searchParams: Promis
   // Clinicians whose hours make up the capacity denominator for utilization.
   const treats = (c: typeof CLINICIANS[number]) => !!c.test || (!c.intakeHidden && c.contact !== "biller" && c.contact !== "admin");
   const capacityIds = all ? CLINICIANS.filter(treats).map((c) => c.id) : [me.id];
-  const [s, capacityMin] = await Promise.all([
+  // Cayman-midnight month window (UTC-5) for waitlist offers made this month.
+  const monthStart = new Date(Date.UTC(year, month - 1, 1, 5, 0)).toISOString();
+  const monthEnd = new Date(Date.UTC(year, month, 1, 5, 0)).toISOString();
+  const [s, capacityMin, wl] = await Promise.all([
     schedulingStats(year, month, scopeId),
     monthlyCapacityMinutes(capacityIds, year, month),
+    waitlistStats(monthStart, monthEnd, scopeId),
   ]);
   const utilization = capacityMin > 0 ? Math.round((s.bookedMinutes / capacityMin) * 1000) / 10 : 0;
   const money = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
@@ -71,6 +76,19 @@ export default async function StatsPage({ searchParams }: { searchParams: Promis
               <Tile k="No-shows" v={s.noShow} sub={`${s.noShowRate}% of kept`} tone={s.noShow ? "warn" : ""} />
               <Tile k="Cancelled" v={s.cancelled} sub={`${s.cancelRate}% of booked`} tone={s.cancelled ? "warn" : ""} />
             </div>
+
+            {(wl.offered > 0 || wl.waiting > 0) && (
+              <div className="sr-card">
+                <h2>Waitlist auto-fill</h2>
+                <p className="sr-sub" style={{ margin: "0 0 12px" }}>When a slot is cancelled, matching people on the waitlist are emailed automatically and the first to claim it gets booked.</p>
+                <div className="sr-tiles">
+                  <Tile k="Slots offered" v={wl.offered} sub="freed slots sent to the waitlist" />
+                  <Tile k="Filled from waitlist" v={wl.filled} sub={`${wl.fillRate}% of slots offered`} tone={wl.filled ? "good" : ""} />
+                  <Tile k="Offer emails sent" v={wl.notified} sub="to matching people" />
+                  <Tile k="Waiting now" v={wl.waiting} sub="currently on the list" />
+                </div>
+              </div>
+            )}
 
             <div className="sr-cols">
               <div className="sr-card">

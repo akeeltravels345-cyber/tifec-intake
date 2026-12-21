@@ -64,6 +64,47 @@ async function insertOffer(o: WaitOffer): Promise<void> {
   }
 }
 
+/** All offer rows (guarded — empty if the table isn't migrated). */
+export async function listOffers(): Promise<WaitOffer[]> {
+  try {
+    if (usePostgres) { const sql = await pg(); const rows = (await sql`SELECT * FROM scheduling_offers`) as Record<string, unknown>[]; return rows.map(rowToOffer); }
+    return readJson<WaitOffer[]>(FILE, []);
+  } catch { return []; }
+}
+
+/** Entry id -> the most recent time the SYSTEM auto-offered that waitlister a
+ *  freed slot (an email went out). Lets the staff view tell a system email apart
+ *  from a manual "contacted" note. Empty when the offers table isn't migrated. */
+export async function lastAutoOfferByEntry(): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const o of await listOffers()) {
+    for (const id of o.notifiedEntryIds) if (!out[id] || o.createdAt > out[id]) out[id] = o.createdAt;
+  }
+  return out;
+}
+
+export interface WaitlistStats {
+  offered: number;   // freed slots offered to the waitlist in the window
+  filled: number;    // of those, how many a waitlister claimed (booked)
+  fillRate: number;  // filled / offered, as a whole percent
+  notified: number;  // total offer emails sent in the window
+  waiting: number;   // people currently still waiting (live snapshot)
+}
+
+/** Waitlist auto-fill effectiveness for [fromISO, toISO): slots offered, how many
+ *  were claimed, the fill rate, emails sent, and how many people are waiting now.
+ *  Scoped to one clinician's slots when clinicianId is given. All reads guarded,
+ *  so this is all zeros (bar waiting) before the offers table is migrated. */
+export async function waitlistStats(fromISO: string, toISO: string, clinicianId?: string): Promise<WaitlistStats> {
+  const [offers, live] = await Promise.all([listOffers(), listWaitlist(false)]);
+  const win = offers.filter((o) => o.createdAt >= fromISO && o.createdAt < toISO && (!clinicianId || o.clinicianId === clinicianId));
+  const offered = win.length;
+  const filled = win.filter((o) => o.status === "claimed" || !!o.claimedApptId).length;
+  const notified = win.reduce((n, o) => n + o.notifiedEntryIds.length, 0);
+  const waiting = live.filter((w) => w.status === "waiting" && (!clinicianId || !w.clinicianId || w.clinicianId === clinicianId)).length;
+  return { offered, filled, fillRate: offered ? Math.round((filled / offered) * 100) : 0, notified, waiting };
+}
+
 export async function getOffer(id: string): Promise<WaitOffer | null> {
   if (!id) return null;
   try {
