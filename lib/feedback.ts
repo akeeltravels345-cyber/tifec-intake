@@ -71,6 +71,25 @@ export async function updateFeedbackMessage(id: string, message: string): Promis
   }
 }
 
+/** Stamp a note onto a report (e.g. that an auto-fix agent has opened a PR for
+ *  it), so it's no longer picked up as unhandled. Atomic append. */
+export async function appendFeedbackNote(id: string, note: string): Promise<boolean> {
+  const tag = `\n[auto-fix: ${note.slice(0, 300)}]`;
+  if (usePostgres) {
+    const sql = await pgClient();
+    const res = (await sql`UPDATE feedback SET message = message || ${tag} WHERE id = ${id} RETURNING id`) as { id: string }[];
+    return res.length > 0;
+  }
+  try {
+    const rows: FeedbackRow[] = JSON.parse(fs.readFileSync(LOCAL_FILE, "utf8"));
+    const row = rows.find((r) => r.id === id);
+    if (!row) return false;
+    row.message += tag;
+    fs.writeFileSync(LOCAL_FILE, JSON.stringify(rows, null, 2));
+    return true;
+  } catch { return false; }
+}
+
 export async function listFeedback(limit = 50): Promise<FeedbackRow[]> {
   if (usePostgres) {
     const sql = await pgClient();
