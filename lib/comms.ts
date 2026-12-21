@@ -760,10 +760,29 @@ export function noticeLive(n: Pick<Notice, "pinned" | "eventAt" | "createdAt">, 
 }
 
 /** Notices still within their 24h life (plus pinned / upcoming-meeting ones).
- *  This is what the board and the team popup show; expired ones simply vanish. */
+ *  This is what the notice BOARD shows; expired ones simply vanish. */
 export async function listLiveNotices(): Promise<Notice[]> {
   const now = Date.now();
   return (await listNotices()).filter((n) => noticeLive(n, now));
+}
+
+/** Whether a notice should auto-surface as the team POPUP. This is deliberately
+ *  narrower than noticeLive: pinning keeps a notice on the board but must NOT make
+ *  it pop up to the whole team forever. Only genuinely current things interrupt —
+ *  posted within the last 24h, or a meeting still to come. (A notice with an
+ *  unparseable date does not pop, so a bad timestamp can't make it pop forever.) */
+export function noticePops(n: Pick<Notice, "eventAt" | "createdAt">, now = Date.now()): boolean {
+  if (n.eventAt && Date.parse(n.eventAt) > now) return true;
+  const posted = Date.parse(n.createdAt);
+  return !Number.isNaN(posted) && now - posted < NOTICE_TTL_MS;
+}
+
+/** Notices worth auto-popping to the team (see noticePops). The board uses
+ *  listLiveNotices instead, so a pinned announcement stays listed but stops
+ *  interrupting once it is no longer fresh. */
+export async function listPopNotices(): Promise<Notice[]> {
+  const now = Date.now();
+  return (await listNotices()).filter((n) => noticePops(n, now));
 }
 
 export async function createNotice(input: {

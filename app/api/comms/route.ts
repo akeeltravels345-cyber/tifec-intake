@@ -8,7 +8,7 @@ import {
   sendMessage, markThreadRead, dmThreadId, dmPartner, ticketThreadId, GROUP_THREAD_ID, touchPresence, claimEmailWindow,
   isCustomGroup, getGroup, createGroup, setGroupMembers, renameGroup, deleteGroup,
   createTicket, updateTicket, deleteTicket, getTicket, editMessage, editTicketBody, deleteMessage, type EditResult,
-  createNotice, deleteNotice, getNotice, updateNotice, acknowledgeNotice, notify, logEmail, listNotifications, markNotificationsRead, listLiveNotices, dismissNotice, dismissedNoticeIds,
+  createNotice, deleteNotice, getNotice, updateNotice, acknowledgeNotice, notify, logEmail, listNotifications, markNotificationsRead, listPopNotices, dismissNotice, dismissedNoticeIds,
   TICKET_AREAS, isTicketStatus, type TicketArea, type TicketStatus,
 } from "@/lib/comms";
 
@@ -501,10 +501,11 @@ export async function GET(req: Request) {
     return NextResponse.json({ ok: true, notifications: await listNotifications(me.id) });
   }
 
-  // Live announcements for the team popup: the notices still within their 24h
-  // life (plus pinned / upcoming meetings), newest first, with author names.
+  // Announcements worth auto-popping to the team: posted within the last 24h, or
+  // an upcoming meeting (see listPopNotices). Pinned-but-stale ones stay on the
+  // board but no longer interrupt. Newest first, with author names.
   if (url.searchParams.get("notices") === "live") {
-    const [all, dismissed] = await Promise.all([listLiveNotices(), dismissedNoticeIds(me.id)]);
+    const [all, dismissed] = await Promise.all([listPopNotices(), dismissedNoticeIds(me.id)]);
     const live = all.filter((n) => !dismissed.has(n.id));
     return NextResponse.json({
       ok: true,
