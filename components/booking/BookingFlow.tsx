@@ -198,6 +198,7 @@ export default function BookingFlow({ practiceName, types, clinicians, insurers,
 
   const grouped = useMemo(() => {
     const g: { label: string; items: Slot[] }[] = [{ label: "Morning", items: [] }, { label: "Afternoon", items: [] }, { label: "Evening", items: [] }];
+    if (!date) return g.filter((x) => x.items.length); // no date selected: utcFromCay("") would throw "Invalid time value"
     for (const s of slots) {
       const h = new Date(utcFromCay(date, s.minute)).getHours();
       g[h < 12 ? 0 : h < 17 ? 1 : 2].items.push(s);
