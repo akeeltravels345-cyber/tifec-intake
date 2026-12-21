@@ -1574,17 +1574,19 @@ body:has(.biz) { background: var(--panel); }
 @media (prefers-reduced-motion: reduce) { .bo-nav a.bo-navglow { animation: none; box-shadow: inset 0 0 0 1.5px rgba(67,169,174,.7); } }
 /* Mobile bottom tab highlight: teal label + a pulsing dot. */
 .bo-mobtabs a.bo-mobglow { color: var(--teal-deep, #1f6d70); }
-/* Installed home-screen app (standalone): a scheduling-only menu everywhere. */
-@media all and (display-mode: standalone) {
+/* Installed home-screen app (standalone) on a phone: a scheduling-only menu.
+   On a larger installed window (Mac/laptop/tablet) the full regular menu shows,
+   so the app opens with the normal sidebar, not a stripped-down one. */
+@media all and (display-mode: standalone) and (max-width: 640px) {
   .bo-mobtabs a:not([href="/today"]):not([href="/schedule"]),
   .bo-nav > div:not(:first-child),
   .bo-nav > div:first-child > a:not([href="/today"]):not([href="/schedule"]),
   .bo-nav > div:first-child > .bo-navl { display: none !important; }
 }
-/* On any phone (bottom-tab layout, <=820px) the app is scheduling-first, so the
+/* On any phone (bottom-tab layout, <=640px) the app is scheduling-first, so the
    bottom bar shows only Today + Schedule — whether installed or in the browser.
    Billing/intake stay reachable by direct link (e.g. "Log this session"). */
-@media (max-width: 820px) {
+@media (max-width: 640px) {
   .bo-mobtabs a:not([href="/today"]):not([href="/schedule"]) { display: none !important; }
 }
 .bo-mobtabs a.bo-mobglow::after { content: ""; position: absolute; top: 4px; right: 24%; width: 8px; height: 8px; border-radius: 50%; background: #2E8E93; animation: bo-mobglow 1.6s ease-in-out infinite; }
@@ -1607,7 +1609,7 @@ body:has(.biz) { background: var(--panel); }
    which set their own readable max-width, are unaffected. */
 .bo-main:has(> .cal) { max-width: none; }
 .bo-mobtabs { display: none; }
-@media (max-width: 820px) {
+@media (max-width: 640px) {
   .bo-side { display: none; }
   .bo-main { padding: 22px 18px 90px; }
   .bo-mobtabs { display: flex; position: fixed; left: 0; right: 0; bottom: 0; background: var(--surface); border-top: 1px solid var(--edge); z-index: 40; padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); justify-content: flex-start; overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
