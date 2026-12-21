@@ -210,7 +210,7 @@ export default function SessionForm({ insurers, cptCodes, clients = [], forClini
     try {
       const res = await fetch("/api/billing/sessions", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ clientFirst: first.trim(), clientLast: last.trim(), clientId: mode === "returning" ? pickedId : null, dob: mode === "new" && dob ? dob : null, insurerId: insurerId || null, dateOfService: dos, cptCodes: expandedCodes, durationHours: duration, totalCost: chargedTotal, copayCollected: payMode === "insurance" ? copayCollected : (payMode === "upfront" && selfPay === "owing" ? Number(collectedNow) || 0 : 0), copayDue: payMode === "insurance" ? copayDue : 0, selfPayStatus: payMode === "probono" ? "probono" : payMode === "insurance" ? (copayDisp === "waived" ? "waived" : null) : (selfPay === "paid" ? null : selfPay), notes: finalNotes, ...(forId ? { clinicianId: forId } : {}) }),
+        body: JSON.stringify({ clientFirst: first.trim(), clientLast: last.trim(), clientId: mode === "returning" ? pickedId : null, dob: mode === "new" && dob ? dob : null, insurerId: insurerId || null, dateOfService: dos, cptCodes: expandedCodes, durationHours: duration, totalCost: chargedTotal, copayCollected: payMode === "insurance" ? copayCollected : (payMode === "upfront" && selfPay === "owing" ? Number(collectedNow) || 0 : 0), copayDue: payMode === "insurance" ? copayDue : 0, selfPayStatus: payMode === "probono" ? "probono" : payMode === "insurance" ? (copayDisp === "waived" ? "waived" : null) : (selfPay === "paid" ? null : selfPay), notes: finalNotes, ...(forId ? { clinicianId: forId } : {}), ...(prefill?.appointmentId ? { appointmentId: prefill.appointmentId } : {}) }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not save the session.");
@@ -218,12 +218,17 @@ export default function SessionForm({ insurers, cptCodes, clients = [], forClini
       // session back to the appointment — marks it seen + billed, so it drops
       // off the calendar's "to log" and feeds the payout + billing queue.
       if (prefill?.appointmentId) {
-        try {
-          await fetch("/api/scheduling/appointments", {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ action: "update", id: prefill.appointmentId, status: "seen", billingSessionId: data.id }),
-          });
-        } catch { /* session is saved; linking is best-effort */ }
+        // The server already refused a duplicate (this visit was logged before)
+        // or linked the appointment itself. Only fall back to a manual link when
+        // it didn't (e.g. a cross-clinician edge) so we never double-update.
+        if (!data.alreadyLogged && !data.linked) {
+          try {
+            await fetch("/api/scheduling/appointments", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "update", id: prefill.appointmentId, status: "seen", billingSessionId: data.id }),
+            });
+          } catch { /* session is saved; linking is best-effort */ }
+        }
         // "Save & next appointment": jump straight to the next unlogged visit
         // that day (computed server-side, in time order, already-logged ones
         // skipped). The changing fromAppt remounts this form with fresh prefill.
