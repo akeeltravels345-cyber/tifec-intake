@@ -97,6 +97,12 @@ export default function NoticeBoard({ notices, canPost, meId = "", isAdmin = fal
   async function ack(id: string, response: string) {
     try { await post({ action: "notice:ack", id, response }); router.refresh(); } catch { /* shown on next load */ }
   }
+  // Confirm you've seen a notice — it drops off your own board (still there for
+  // everyone else). The person who posted it keeps it, so they can manage it.
+  const isAuthor = (n: N) => n.authorId === meId;
+  async function dismiss(id: string) {
+    try { await post({ action: "notice:dismiss", id }); router.refresh(); } catch { /* shown on next load */ }
+  }
   const filtered = notices.filter((n) => (filter === "nod" ? n.askAck && !n.iAcked : filter === "meet" ? !!n.eventAt : true));
   const nodCount = notices.filter((n) => n.askAck && !n.iAcked).length;
 
@@ -203,17 +209,24 @@ export default function NoticeBoard({ notices, canPost, meId = "", isAdmin = fal
               {n.eventAt && <div className="tm-meet">📅 {meetingWhen(n.eventAt)}{now > 0 && <span className="tm-countdown"> · {countdown(n.eventAt, now)}</span>}</div>}
               <p className="tm-nb">{n.body}</p>
               <div className="tm-nfoot">{n.author} · {when(n.createdAt)}</div>
-              {n.askAck && (
+              {n.askAck ? (
                 <div className="tm-ackrow">
                   <div className="tm-acks">
                     {n.acks.slice(0, 6).map((a, i) => <span key={i} className="tm-ackav" title={`${a.name}: ${a.response}`}>{initials(a.name)}</span>)}
                     <span className="tm-ackcount">{n.acks.length === 0 ? "No one yet" : `${n.acks.length} confirmed`}</span>
                   </div>
-                  {n.iAcked
-                    ? <span className="tm-acked">✓ You&apos;re in</span>
-                    : <button className="tm-cta sm" type="button" onClick={() => ack(n.id, n.eventAt ? "I'll be there" : "Got it")}>{n.eventAt ? "I'll be there" : "Got it"}</button>}
+                  {isAuthor(n)
+                    ? null
+                    : n.iAcked
+                      ? <span className="tm-acked">✓ You&apos;re in</span>
+                      : <button className="tm-cta sm" type="button" onClick={() => ack(n.id, n.eventAt ? "I'll be there" : "Got it")}>{n.eventAt ? "I'll be there" : "Got it"}</button>}
                 </div>
-              )}
+              ) : (!isAuthor(n) && (
+                <div className="tm-ackrow">
+                  <span className="tm-ackcount">Seen it?</span>
+                  <button className="tm-ghost sm" type="button" onClick={() => dismiss(n.id)}>Got it, hide</button>
+                </div>
+              ))}
             </article>
           ))}
         </div>

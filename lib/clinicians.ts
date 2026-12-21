@@ -299,7 +299,7 @@ export const CLINICIANS: Clinician[] = [
     contact: "biller",
     practicum: true, // biller who also treats practicum (unpaid) clients — assignable as a treating clinician for session notes
     privateBooking: true, // bookable for his practicum clients via a direct link, hidden from the public picker
-    name: "Nick O'Connor",
+    name: "Jordan Blake",
     credentials: "Billing Coordinator",
     email: "tifec.billing@gmail.com",
     forms: [

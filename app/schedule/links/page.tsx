@@ -5,6 +5,7 @@ import { getBillingUser } from "@/lib/billingRole";
 import { listAppointmentTypes } from "@/lib/scheduling";
 import { seesAllSchedule, isTreatingClinician } from "../layout";
 import BookingLinks from "@/components/scheduling/BookingLinks";
+import ScheduleTabs from "@/components/scheduling/ScheduleTabs";
 
 export const dynamic = "force-dynamic";
 
@@ -36,8 +37,8 @@ export default async function LinksPage() {
   const origin = process.env.APP_URL?.replace(/\/$/, "") || `${h.get("x-forwarded-proto") || "https"}://${h.get("host")}`;
 
   return (
-    <div className="sh-wrap">
-      <div className="sh-bar"><a className="sh-back" href="/schedule">← Back to my agenda</a></div>
+    <div className="sh-wrap sched-page">
+      <ScheduleTabs me={user.clinician} seesAll={seesAllSchedule(user.clinician)} />
       <BookingLinks clinicianId={me.id} clinicianName={me.name} types={services} origin={origin} />
     </div>
   );

@@ -116,7 +116,7 @@ export interface ServicesInvoiceLine {
  *  here (in the DB) — deliberately NOT hardcoded in source. */
 export interface ServicesInvoiceConfig {
   enabled: boolean;
-  payeeName?: string;      // "Akeel O'Connor"
+  payeeName?: string;      // "Jamie Rivera"
   invoiceNumber?: string;  // "0014"
   terms?: string;          // "Due on receipt"
   lineItems: ServicesInvoiceLine[];
@@ -149,7 +149,7 @@ export const DEFAULT_PRACTICE_CONFIG: PracticeConfig = {
   processingFeeStart: "2027-01-01",
   provider: {},
   runningExpenses: [
-    { id: "mktg", name: "Marketing & admin", detail: "Akeel O'Connor", amount: 1300, breakdown: [
+    { id: "mktg", name: "Marketing & admin", detail: "Jamie Rivera", amount: 1300, breakdown: [
       { label: "Social media", amount: 500 }, { label: "Web support", amount: 500 }, { label: "Ads", amount: 300 } ] },
     { id: "rent", name: "Office rent", detail: "Grand Cayman suite", amount: 750 },
     { id: "power", name: "Power & internet", detail: "Utilities", amount: 150 },
@@ -159,7 +159,7 @@ export const DEFAULT_PRACTICE_CONFIG: PracticeConfig = {
   ],
   servicesInvoice: {
     enabled: true,
-    payeeName: "Akeel O'Connor",
+    payeeName: "Jamie Rivera",
     invoiceNumber: "0014",
     terms: "Due on receipt",
     lineItems: [

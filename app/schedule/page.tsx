@@ -7,6 +7,7 @@ import { listAppointmentTypes, listAppointments, getAvailability } from "@/lib/s
 import { FORM_TEMPLATES } from "@/lib/forms";
 import { listInsurers } from "@/lib/billing";
 import { caymanToday } from "@/lib/caymanTime";
+import ScheduleTabs from "@/components/scheduling/ScheduleTabs";
 import CalendarView from "@/components/scheduling/CalendarView";
 import { seesAllSchedule, isTreatingClinician } from "./layout";
 
@@ -50,9 +51,10 @@ export default async function SchedulePage() {
   // rules are the owner's alone (per Dr. Shion's request) — the admin can still
   // reach those pages directly, just not via this menu.
   const manages = isSystemAdmin(me) || me.contact === "owner";
-  const isOwner = me.contact === "owner";
 
   return (
+    <>
+    <ScheduleTabs me={me} active="calendar" seesAll={canEditAll} wide />
     <CalendarView
       clinicians={visible.map((c) => ({ id: c.id, name: c.name }))}
       types={types}
@@ -66,18 +68,19 @@ export default async function SchedulePage() {
       defaultWho={defaultWho}
       origin={origin}
       setupHref="/schedule/setup"
-      hoursHref="/schedule/hours"
+      hoursHref={null}
       connectionsHref="/schedule/connections"
       connectionsLabel="Connections"
       connectionsIcon="gear"
-      statsHref="/schedule/stats"
-      intakeHref="/schedule/intake"
+      statsHref={manages ? "/schedule/stats" : null}
+      intakeHref={null}
       linksHref="/schedule/links"
-      servicesHref={isOwner ? "/scheduling/types" : null}
-      bookingRulesHref={isOwner ? "/scheduling/settings" : null}
-      waitlistHref={manages ? "/scheduling/waitlist" : null}
-      insightsHref={manages ? "/scheduling/reports" : null}
+      servicesHref={null}
+      bookingRulesHref={null}
+      waitlistHref={null}
+      insightsHref={null}
       intakeForms={Object.values(FORM_TEMPLATES).map((f) => ({ key: f.key, label: f.label }))}
     />
+    </>
   );
 }

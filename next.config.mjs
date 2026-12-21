@@ -31,6 +31,8 @@ const securityHeaders = [
 
 const nextConfig = {
   reactStrictMode: true,
+  // Hide the Next dev overlay/badge so it doesn't show during a live demo.
+  devIndicators: false,
   // pdf-parse (and its pdfjs dependency) must run as a real Node module, not be
   // bundled — bundling breaks its worker/module resolution on the server.
   serverExternalPackages: ["pdf-parse"],

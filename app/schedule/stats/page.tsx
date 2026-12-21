@@ -6,6 +6,7 @@ import { schedulingStats, monthlyCapacityMinutes } from "@/lib/scheduling";
 import { caymanYearMonth } from "@/lib/caymanTime";
 import MonthNav from "@/components/billing/MonthNav";
 import { seesAllSchedule, isTreatingClinician } from "../layout";
+import ScheduleTabs from "@/components/scheduling/ScheduleTabs";
 
 export const dynamic = "force-dynamic";
 
@@ -47,8 +48,8 @@ export default async function StatsPage({ searchParams }: { searchParams: Promis
   );
 
   return (
-    <div className="sh-wrap">
-      <div className="sh-bar"><a className="sh-back" href="/schedule">← Back to my agenda</a></div>
+    <div className="sh-wrap sched-page">
+      <ScheduleTabs me={user.clinician} active="insights" seesAll={seesAllSchedule(user.clinician)} />
       <div className="sr">
         <div className="sr-head">
           <div>

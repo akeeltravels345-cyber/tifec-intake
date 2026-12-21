@@ -935,7 +935,7 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
           .filter((x) => x.kind !== "block" && x.id !== a.id && clientKey(x) === clientKey(a) && Date.parse(x.startAt) < Date.parse(a.startAt))
           .sort((x, y) => Date.parse(y.startAt) - Date.parse(x.startAt))[0];
         return (
-          <div className="cal-modal" onClick={() => setViewAppt(null)}>
+          <div className="cal-modal cal-drawer" onClick={() => setViewAppt(null)}>
             <div className="cal-sheet cvr" onClick={(e) => e.stopPropagation()}>
               <div className="cvr-head">
                 <button className="cvr-hbtn" onClick={() => setViewAppt(null)}>Close</button>

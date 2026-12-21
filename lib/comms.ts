@@ -700,11 +700,30 @@ async function writeNoticeMeta(noticeId: string, meta: NoticeMeta): Promise<void
   all[noticeId] = meta;
   writeJson(NOTMETA_FILE, all);
 }
-/** Record (or replace) one person's acknowledgement of a notice. */
+/** Record (or replace) one person's acknowledgement of a notice. Confirming also
+ *  counts as "seen", so the notice drops off that person's own board + popup. */
 export async function acknowledgeNotice(noticeId: string, userId: string, response: string): Promise<void> {
   const meta = (await loadNoticeMeta())[noticeId] ?? { askAck: true, acks: [] };
   meta.acks = [...meta.acks.filter((a) => a.userId !== userId), { userId, response: response.slice(0, 40), at: new Date().toISOString() }];
   await writeNoticeMeta(noticeId, meta);
+  await dismissNotice(noticeId, userId);
+}
+
+// Once a person confirms they've seen a notice ("Got it" / "I'll be there", or
+// acknowledging it), it's hidden from THEIR board and popup — everyone else still
+// sees it until they confirm too, or it expires. Stored per-user in the reads
+// table under a reserved key, so there's no migration and it follows them across
+// devices. The notice itself is untouched, so the author still sees who's seen it.
+const NOTICE_SEEN_KEY = (noticeId: string) => `noticeseen:${noticeId}`;
+export async function dismissNotice(noticeId: string, userId: string): Promise<void> {
+  await markThreadRead(NOTICE_SEEN_KEY(noticeId), userId);
+}
+/** Notice ids this person has confirmed seen (hidden from their own board/popup). */
+export async function dismissedNoticeIds(userId: string): Promise<Set<string>> {
+  const reads = await getReads(userId);
+  const out = new Set<string>();
+  for (const k of Object.keys(reads)) if (k.startsWith("noticeseen:")) out.add(k.slice("noticeseen:".length));
+  return out;
 }
 
 export async function listNotices(): Promise<Notice[]> {
@@ -725,6 +744,26 @@ export async function listNotices(): Promise<Notice[]> {
   }
   const meta = await loadNoticeMeta();
   return base.map((n) => ({ ...n, askAck: meta[n.id]?.askAck ?? false, acks: meta[n.id]?.acks ?? [] }));
+}
+
+// Announcements are ephemeral: a notice drops off the board 24h after it was
+// posted, so the team only ever sees what's current. Two deliberate exceptions —
+//   • a PINNED notice stays up (pin one to keep it around longer), and
+//   • a MEETING notice stays until its event is in the past (so a reminder for
+//     next week doesn't vanish tonight).
+export const NOTICE_TTL_MS = 24 * 60 * 60 * 1000;
+export function noticeLive(n: Pick<Notice, "pinned" | "eventAt" | "createdAt">, now = Date.now()): boolean {
+  if (n.pinned) return true;
+  if (n.eventAt && Date.parse(n.eventAt) > now) return true;
+  const posted = Date.parse(n.createdAt);
+  return Number.isNaN(posted) || now - posted < NOTICE_TTL_MS;
+}
+
+/** Notices still within their 24h life (plus pinned / upcoming-meeting ones).
+ *  This is what the board and the team popup show; expired ones simply vanish. */
+export async function listLiveNotices(): Promise<Notice[]> {
+  const now = Date.now();
+  return (await listNotices()).filter((n) => noticeLive(n, now));
 }
 
 export async function createNotice(input: {

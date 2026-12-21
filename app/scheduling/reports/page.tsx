@@ -5,6 +5,7 @@ import { schedulingStats } from "@/lib/scheduling";
 import { consultFunnel } from "@/lib/consultFunnel";
 import { caymanYearMonth } from "@/lib/caymanTime";
 import MonthNav from "@/components/billing/MonthNav";
+import ScheduleTabs from "@/components/scheduling/ScheduleTabs";
 
 export const dynamic = "force-dynamic";
 
@@ -36,8 +37,8 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
   );
 
   return (
-    <div className="sh-wrap">
-      <div className="sh-bar"><a className="sh-back" href="/schedule">← Back to my agenda</a></div>
+    <div className="sh-wrap sched-page">
+      <ScheduleTabs me={user.clinician} active="insights" />
       <div className="sr">
         <div className="sr-head">
           <div>
