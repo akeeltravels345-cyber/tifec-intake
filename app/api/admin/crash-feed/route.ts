@@ -10,11 +10,13 @@ export const runtime = "nodejs";
 // page that crashed. POST marks crash report ids handled (so a fix isn't
 // attempted twice) by stamping a note onto them.
 function authorized(req: Request, bodyKey?: string): boolean {
-  const secret = process.env.CRON_SECRET;
-  if (!secret) return false;
+  // Dedicated CRASH_FEED_SECRET (isolated from the cron secret), with CRON_SECRET
+  // accepted as a fallback. The feed only ever exposes crash paths/errors (no PHI).
+  const secrets = [process.env.CRASH_FEED_SECRET, process.env.CRON_SECRET].filter(Boolean);
+  if (secrets.length === 0) return false;
   const url = new URL(req.url);
   const key = bodyKey || url.searchParams.get("key") || (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
-  return key === secret;
+  return !!key && secrets.includes(key);
 }
 
 const CRASH = "Auto-report: page crash";
