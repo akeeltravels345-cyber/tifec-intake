@@ -71,6 +71,7 @@ export default async function SchedulePage() {
       connectionsLabel="Connections"
       connectionsIcon="gear"
       statsHref="/schedule/stats"
+      roomsHref="/schedule/rooms"
       intakeHref="/schedule/intake"
       linksHref="/schedule/links"
       servicesHref={isOwner ? "/scheduling/types" : null}

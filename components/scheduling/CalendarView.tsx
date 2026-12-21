@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Appointment, AppointmentType, AppointmentMode, AppointmentStatus, DayHours, DateOverride } from "@/lib/scheduling";
 import { getClinician } from "@/lib/clinicians";
+import { ROOMS, ROOM_ANSWER_KEY, ownerRoomOf } from "@/lib/rooms";
 import AppointmentEmailHistory from "./AppointmentEmailHistory";
 
 interface Clin { id: string; name: string; }
@@ -53,6 +54,7 @@ const TOOL_ICONS: Record<string, React.ReactNode> = {
   users: <><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></>,
   sliders: <><line x1="4" y1="21" x2="4" y2="14" /><line x1="4" y1="10" x2="4" y2="3" /><line x1="12" y1="21" x2="12" y2="12" /><line x1="12" y1="8" x2="12" y2="3" /><line x1="20" y1="21" x2="20" y2="16" /><line x1="20" y1="12" x2="20" y2="3" /><line x1="1" y1="14" x2="7" y2="14" /><line x1="9" y1="8" x2="15" y2="8" /><line x1="17" y1="16" x2="23" y2="16" /></>,
   trend: <><polyline points="23 6 13.5 15.5 8.5 10.5 1 18" /><polyline points="17 6 23 6 23 12" /></>,
+  grid: <><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></>,
 };
 function ToolIcon({ name }: { name: string }) {
   return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{TOOL_ICONS[name]}</svg>;
@@ -78,8 +80,8 @@ type Draft = Partial<Appointment> & { _date?: string; _startMin?: number; _durMi
 
 const toMin = (hhmm: string) => { const [h, m] = hhmm.split(":").map(Number); return h * 60 + m; };
 
-export default function CalendarView({ clinicians, types, insurers, availabilities, todayCayman, initial, canEditAll = true, lockedClinicianId = null, myClinicianId = null, defaultWho = null, origin = null, hoursHref = null, connectionsHref = null, connectionsLabel = "Settings", connectionsIcon = "gear", statsHref = null, intakeHref = null, linksHref = null, setupHref = null, servicesHref = null, waitlistHref = null, insightsHref = null, bookingRulesHref = null, intakeForms = [] }: {
-  clinicians: Clin[]; types: AppointmentType[]; insurers: Insurer[]; availabilities: Avail[]; todayCayman: string; initial: Appointment[]; canEditAll?: boolean; lockedClinicianId?: string | null; myClinicianId?: string | null; defaultWho?: string | null; origin?: string | null; hoursHref?: string | null; connectionsHref?: string | null; connectionsLabel?: string; connectionsIcon?: string; statsHref?: string | null; intakeHref?: string | null; linksHref?: string | null; setupHref?: string | null; servicesHref?: string | null; waitlistHref?: string | null; insightsHref?: string | null; bookingRulesHref?: string | null; intakeForms?: { key: string; label: string }[];
+export default function CalendarView({ clinicians, types, insurers, availabilities, todayCayman, initial, canEditAll = true, lockedClinicianId = null, myClinicianId = null, defaultWho = null, origin = null, hoursHref = null, connectionsHref = null, connectionsLabel = "Settings", connectionsIcon = "gear", statsHref = null, intakeHref = null, linksHref = null, setupHref = null, servicesHref = null, waitlistHref = null, insightsHref = null, bookingRulesHref = null, roomsHref = null, intakeForms = [] }: {
+  clinicians: Clin[]; types: AppointmentType[]; insurers: Insurer[]; availabilities: Avail[]; todayCayman: string; initial: Appointment[]; canEditAll?: boolean; lockedClinicianId?: string | null; myClinicianId?: string | null; defaultWho?: string | null; origin?: string | null; hoursHref?: string | null; connectionsHref?: string | null; connectionsLabel?: string; connectionsIcon?: string; statsHref?: string | null; intakeHref?: string | null; linksHref?: string | null; setupHref?: string | null; servicesHref?: string | null; waitlistHref?: string | null; insightsHref?: string | null; bookingRulesHref?: string | null; roomsHref?: string | null; intakeForms?: { key: string; label: string }[];
 }) {
   // Who can edit what: everyone (admin/owner/Donnet) or only your own bookings.
   // Everyone can see the whole team's calendar; a non-manager can only edit
@@ -532,6 +534,7 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
               {waitlistHref && <a className="cal-hours" href={waitlistHref}><ToolIcon name="users" /><span>Waitlist</span></a>}
               {insightsHref && <a className="cal-hours" href={insightsHref}><ToolIcon name="trend" /><span>Insights</span></a>}
               {statsHref && <a className="cal-hours" href={statsHref}><ToolIcon name="chart" /><span>Stats</span></a>}
+              {roomsHref && <a className="cal-hours" href={roomsHref}><ToolIcon name="grid" /><span>Rooms</span></a>}
             </div>
           </div>
         </div>
@@ -790,9 +793,24 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
                       {(["in_person", "virtual", "either"] as AppointmentMode[]).map((m) => <option key={m} value={m}>{MODE_LABEL[m]}</option>)}
                     </select>
                   </label>
-                  {/* Clinicians each have their own office, so no room field for
-                      in-person. Virtual appointments show a video-link field (auto
-                      created on save when left blank). */}
+                  {/* In-person uses the clinician's own office by default; pick a
+                      different room (a borrowed office, or the shared upstairs
+                      space) when needed. Feeds the Rooms availability board. */}
+                  {draft.mode !== "virtual" && (
+                    <label className="cal-f"><span>Room</span>
+                      <select
+                        value={(draft.answers || []).find((a) => a.questionId === ROOM_ANSWER_KEY)?.value || ""}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          const rest = (draft.answers || []).filter((a) => a.questionId !== ROOM_ANSWER_KEY);
+                          setDraft({ ...draft, answers: v ? [...rest, { questionId: ROOM_ANSWER_KEY, label: "Room", value: v }] : rest });
+                        }}>
+                        <option value="">{draft.clinicianId && ownerRoomOf(draft.clinicianId) ? `Auto — ${ownerRoomOf(draft.clinicianId)!.name}` : "Auto — pick a room"}</option>
+                        {ROOMS.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                      </select>
+                    </label>
+                  )}
+                  {/* Virtual appointments show a video-link field (auto created on save when left blank). */}
                   {draft.mode !== "in_person" && (
                     <div className="cal-f grow"><span>Video link</span>
                       {draft.locationOrLink && !linkEdit ? (
@@ -1034,10 +1052,10 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
                     <div className={a.notes ? "cvr-line" : "cvr-line muted"}>{a.notes || "No notes"}</div>
                   </div>
 
-                  {(a.answers || []).filter((ans) => !ans.questionId.startsWith("_mkt")).length > 0 && (
+                  {(a.answers || []).filter((ans) => !ans.questionId.startsWith("_mkt") && ans.questionId !== "_room").length > 0 && (
                     <div className="cvr-sec">
                       <div className="cvr-sec-h">Booking answers</div>
-                      {(a.answers || []).filter((ans) => !ans.questionId.startsWith("_mkt")).map((ans, i) => <div key={i} className="cvr-att-row"><b>{ans.label}:</b> {ans.value}</div>)}
+                      {(a.answers || []).filter((ans) => !ans.questionId.startsWith("_mkt") && ans.questionId !== "_room").map((ans, i) => <div key={i} className="cvr-att-row"><b>{ans.label}:</b> {ans.value}</div>)}
                     </div>
                   )}
 
