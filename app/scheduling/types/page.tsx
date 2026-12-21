@@ -5,6 +5,7 @@ import { listAppointmentTypes } from "@/lib/scheduling";
 import { listCptCodes } from "@/lib/billing";
 import { FORM_TEMPLATES } from "@/lib/forms";
 import AppointmentTypesManager from "@/components/scheduling/AppointmentTypesManager";
+import ScheduleTabs from "@/components/scheduling/ScheduleTabs";
 
 export const dynamic = "force-dynamic";
 
@@ -25,8 +26,8 @@ export default async function AppointmentTypesPage() {
   const cptCodes = cpt.filter((c) => c.active !== false).map((c) => ({ code: c.code, description: c.description }));
 
   return (
-    <div className="sh-wrap">
-      <div className="sh-bar"><a className="sh-back" href="/schedule">← Back to my agenda</a></div>
+    <div className="sh-wrap sched-page">
+      <ScheduleTabs me={user.clinician} active="services" />
       <AppointmentTypesManager initial={types} cptCodes={cptCodes} formOptions={FORM_OPTIONS} />
     </div>
   );
