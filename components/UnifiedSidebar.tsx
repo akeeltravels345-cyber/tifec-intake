@@ -25,7 +25,7 @@ const IcKey = () => S(<><circle cx="8" cy="15" r="4" /><path d="M10.85 12.15 19 
 const IcSetup = () => S(<><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></>);
 
 interface Item { href: string; label: string; icon: React.FC; badge?: number; match: (p: string) => boolean; glow?: string; highlight?: boolean; beta?: boolean; external?: boolean; }
-interface Group { label: string; items: Item[]; }
+interface Group { label: string; items: Item[]; collapsible?: boolean; }
 
 function initialsOf(name: string): string {
   const parts = name.replace(/\(.*?\)/g, "").replace(/^(Dr\.?|Mrs\.?|Mr\.?|Ms\.?|Miss)\s+/i, "").trim().split(/\s+/);
@@ -77,7 +77,7 @@ export default function UnifiedSidebar({ data, isDev = false }: { data: SidebarD
   // admin "view" can be a faithful, complete replica of that role's real menu.
   const uToday: Item = { href: "/today", label: "Today", icon: IcToday, match: (p) => p === "/today" };
   const uSchedule: Item = { href: "/schedule", label: "Schedule", icon: IcToday, match: (p) => p.startsWith("/schedule") || p.startsWith("/scheduling"), highlight: schedGlow };
-  const uDash: Item = { href: "/dashboard", label: "Dashboard", icon: IcDoc, badge: needReview, match: (p) => p === "/dashboard" && tab !== "forms" };
+  const uDash: Item = { href: "/dashboard", label: "Intake", icon: IcDoc, badge: needReview, match: (p) => p === "/dashboard" && tab !== "forms" };
   const uForms: Item = { href: "/dashboard?tab=forms", label: "Forms", icon: IcForms, match: (p) => p === "/dashboard" && tab === "forms" };
   const uNotices: Item = { href: "/team/notices", label: "Notice board", icon: IcBoard, match: (p) => p.startsWith("/team/notices") };
   const uMessages: Item = { href: "/team/messages", label: "Messages", icon: IcChat, badge: teamUnread, match: (p) => p.startsWith("/team/messages") };
@@ -117,55 +117,61 @@ export default function UnifiedSidebar({ data, isDev = false }: { data: SidebarD
       ] },
     ];
   } else {
-    groups = [
-      // One scheduling home for everyone who has it: the /schedule agenda.
-      { label: "", items: [uToday, ...(canSchedule || owner ? [uSchedule] : [])] },
-      { label: "Intake", items: [uDash, uForms] },
+    // Everyday home up top, on its own.
+    groups = [{ label: "", items: [uToday] }];
+
+    // CLIENT CARE — everything for working with a client, in the order the work
+    // happens: schedule -> intake -> forms -> their record -> session notes
+    // (plus "Log a session" for a treating clinician). Billing-gated pieces
+    // (the client roster, notes, logging) appear only when they apply.
+    const clients: Item = { href: "/billing/clients", label: owner || biller ? "Clients" : "My clients", icon: IcUser, match: (p) => p.startsWith("/billing/clients") };
+    const logSession: Item = { href: "/billing/sessions/new", label: "Log a session", icon: IcLog, match: (p) => p.startsWith("/billing/sessions"), glow: "copaynav" };
+    const care: Item[] = [
+      ...(canSchedule || owner ? [uSchedule] : []),
+      uDash, uForms,
+      ...(hasBilling ? [clients] : []),
+      ...(showNotes ? [notesLink] : []),
+      ...(hasBilling && !owner && !biller ? [logSession] : []),
     ];
+    groups.push({ label: "Client care", items: care });
+
+    // BILLING — the money side, kept separate from the client work.
     if (hasBilling) {
-      const billing: Item[] = owner
+      const money: Item[] = owner
         ? [
-            { href: "/billing/overview", label: "Overview", icon: IcOverview, match: (p) => p === "/billing/overview" || p === "/billing" },
-            { href: "/billing/clinicians", label: "By clinician", icon: IcClin, match: (p) => p === "/billing/clinicians" || p.startsWith("/billing/clinician/") },
             { href: "/billing/payments", label: "Billing queue", icon: IcQueue, badge: queueCount, match: (p) => p.startsWith("/billing/payments") },
+            { href: "/billing/overview", label: "Overview", icon: IcOverview, match: (p) => p === "/billing/overview" || p === "/billing" },
             { href: "/billing/balances", label: "Owed by clients", icon: IcOwed, match: (p) => p.startsWith("/billing/balances"), glow: "copaynav" },
-            { href: "/billing/clients", label: "Clients", icon: IcUser, match: (p) => p.startsWith("/billing/clients") },
-            uDuplicates,
-            ...(showNotes ? [notesLink] : []),
-            uHandbook,
+            { href: "/billing/clinicians", label: "By clinician", icon: IcClin, match: (p) => p === "/billing/clinicians" || p.startsWith("/billing/clinician/") },
           ]
         : biller
           ? [
-              { href: "/billing/biller", label: "Biller dashboard", icon: IcOverview, match: (p) => p === "/billing/biller" || p === "/billing" },
               { href: "/billing/payments", label: "Billing queue", icon: IcQueue, badge: queueCount, match: (p) => p.startsWith("/billing/payments") },
-              { href: "/billing/clinicians", label: "By clinician", icon: IcClin, match: (p) => p === "/billing/clinicians" || p.startsWith("/billing/clinician/") },
+              { href: "/billing/biller", label: "Biller dashboard", icon: IcOverview, match: (p) => p === "/billing/biller" || p === "/billing" },
               { href: "/billing/balances", label: "Owed by clients", icon: IcOwed, match: (p) => p.startsWith("/billing/balances"), glow: "copaynav" },
-              { href: "/billing/clients", label: "Clients", icon: IcUser, match: (p) => p.startsWith("/billing/clients") },
-              uDuplicates,
-              // A biller who is also a practicum clinician (e.g. Nick) sees notes
-              // for their own caseload; a pure biller has no linked clients, so
-              // showNotes is false and this link is hidden.
-              ...(showNotes ? [notesLink] : []),
-              uHandbook,
-              // Import, Import review and Fix dates removed from the menu — done
-              // with them. Routes are kept in case they're needed again.
+              { href: "/billing/clinicians", label: "By clinician", icon: IcClin, match: (p) => p === "/billing/clinicians" || p.startsWith("/billing/clinician/") },
             ]
           : [
               { href: "/billing/me", label: "My payout", icon: IcClin, match: (p) => p === "/billing/me" || p.startsWith("/billing/clinician"), glow: "copaynav" },
-              { href: "/billing/clients", label: "My clients", icon: IcUser, match: (p) => p.startsWith("/billing/clients") },
               { href: "/billing/balances", label: "Owed by clients", icon: IcOwed, match: (p) => p.startsWith("/billing/balances") },
-              ...(showNotes ? [notesLink] : []),
-              { href: "/billing/sessions/new", label: "Log a session", icon: IcLog, match: (p) => p.startsWith("/billing/sessions") },
-              uHandbook,
             ];
-      groups.push({ label: "Billing", items: billing });
+      groups.push({ label: "Billing", items: money });
     }
-    groups.push({ label: "Team", items: [...(owner ? [uHipaa] : []), uNotices, uMessages, uTickets] });
-    const adminItems: Item[] = [];
-    if (hasBilling && (owner || biller)) adminItems.push({ href: "/billing/config", label: "Setup", icon: IcSetup, match: (p) => p.startsWith("/billing/config") });
-    if (hasBilling && (owner || biller)) adminItems.push({ href: "/billing/worklist", label: "Worklist", icon: IcWork, match: (p) => p.startsWith("/billing/worklist") });
-    if (hasBilling && !owner && !biller) adminItems.push({ href: "/billing/me/setup", label: "My setup", icon: IcSetup, match: (p) => p.startsWith("/billing/me/setup") });
-    if (adminItems.length) groups.push({ label: owner || biller ? "Practice admin" : "You", items: adminItems });
+
+    // TEAM.
+    groups.push({ label: "Team", items: [uNotices, uMessages, uTickets] });
+
+    // MORE / admin — the occasional tools, collapsed by default to keep the
+    // everyday list short. (Import, review and fix-dates stay out — done with
+    // them; their routes are kept in case they're needed again.)
+    const more: Item[] = [];
+    if (hasBilling && (owner || biller)) more.push({ href: "/billing/config", label: "Setup", icon: IcSetup, match: (p) => p.startsWith("/billing/config") });
+    if (hasBilling && (owner || biller)) more.push({ href: "/billing/worklist", label: "Worklist", icon: IcWork, match: (p) => p.startsWith("/billing/worklist") });
+    if (hasBilling && !owner && !biller) more.push({ href: "/billing/me/setup", label: "My setup", icon: IcSetup, match: (p) => p.startsWith("/billing/me/setup") });
+    if (owner) more.push(uHipaa);
+    if (hasBilling && (owner || biller)) more.push(uDuplicates);
+    more.push(uHandbook);
+    if (more.length) groups.push({ label: owner || biller ? "More / admin" : "More", items: more, collapsible: true });
   }
 
   // Mobile bottom bar is a single flat row — dedupe repeated shared items (Today,
@@ -206,6 +212,20 @@ export default function UnifiedSidebar({ data, isDev = false }: { data: SidebarD
     window.location.href = "/login?next=/today";
   }
 
+  // Collapsible nav groups ("More / admin"): the open/closed choice is remembered
+  // per browser, and a group always opens when the page you're on lives inside it.
+  const [navOpen, setNavOpen] = useState<Record<string, boolean>>({});
+  useEffect(() => {
+    try { const raw = localStorage.getItem("bo-nav-open"); if (raw) setNavOpen(JSON.parse(raw)); } catch { /* storage unavailable */ }
+  }, []);
+  function toggleGroup(label: string) {
+    setNavOpen((prev) => {
+      const next = { ...prev, [label]: !(prev[label] ?? false) };
+      try { localStorage.setItem("bo-nav-open", JSON.stringify(next)); } catch { /* storage unavailable */ }
+      return next;
+    });
+  }
+
   return (
     <>
       <NoticePopup />
@@ -242,10 +262,26 @@ export default function UnifiedSidebar({ data, isDev = false }: { data: SidebarD
         )}
 
         <nav className="bo-nav">
-          {groups.map((g, gi) => (
+          {groups.map((g, gi) => {
+            const activeInside = g.items.some((it) => it.match(path));
+            const shown = !g.collapsible || activeInside || !!navOpen[g.label];
+            return (
             <div key={g.label || gi}>
-              {g.label && <div className="bo-navl" style={gi === 0 ? undefined : { marginTop: 14 }}>{g.label}</div>}
-              {g.items.map((n) => {
+              {g.label && (g.collapsible ? (
+                <button
+                  type="button"
+                  className="bo-navl"
+                  aria-expanded={shown}
+                  onClick={() => toggleGroup(g.label)}
+                  style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", background: "none", border: 0, cursor: "pointer", font: "inherit", color: "inherit", marginTop: gi === 0 ? 0 : 14 }}
+                >
+                  <span>{g.label}</span>
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" style={{ transition: "transform .15s", transform: shown ? "rotate(90deg)" : "none", opacity: 0.7 }}><path d="M9 6l6 6-6 6" /></svg>
+                </button>
+              ) : (
+                <div className="bo-navl" style={gi === 0 ? undefined : { marginTop: 14 }}>{g.label}</div>
+              ))}
+              {shown && g.items.map((n) => {
                 const Icon = n.icon;
                 const glowing = !!n.highlight || (!!n.glow && navGlow);
                 const cls = `${n.match(path) ? "on" : ""}${glowing ? " bo-navglow" : ""}`;
@@ -261,7 +297,8 @@ export default function UnifiedSidebar({ data, isDev = false }: { data: SidebarD
                   : <Link key={n.href} href={n.href} className={cls}>{inner}</Link>;
               })}
             </div>
-          ))}
+            );
+          })}
         </nav>
 
         <div className="bo-side-foot">

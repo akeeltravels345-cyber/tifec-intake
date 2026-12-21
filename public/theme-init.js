@@ -8,5 +8,9 @@
     var t = localStorage.getItem("tifec-theme") || "system";
     var d = !forceLight && (t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches));
     document.documentElement.setAttribute("data-theme", d ? "dark" : "light");
+    // Public pages hide the top brand bar. Modern browsers do this with a CSS
+    // :has() rule; set a plain class on <html> too so browsers without :has()
+    // (Safari < 15.4, Firefox < 121) also hide it — before first paint, no flash.
+    if (/^\/(book|portal|login|forgot|reset)(\/|$)/.test(p)) document.documentElement.classList.add("ec-chrome-off");
   } catch (e) { /* storage/matchMedia unavailable — leave default */ }
 })();

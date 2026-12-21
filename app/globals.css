@@ -3804,7 +3804,7 @@ textarea.tm-in { resize: vertical; line-height: 1.55; }
 .np-scrim {
   position: fixed; inset: 0; z-index: 120;
   display: flex; align-items: center; justify-content: center; padding: 20px;
-  background: rgba(20, 24, 33, .46); backdrop-filter: blur(2px);
+  background: rgba(20, 24, 33, .46); backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px);
   animation: np-fade .2s ease both;
 }
 .np-card {
@@ -4281,6 +4281,9 @@ html.tm-banner-open .bo-side { height: calc(100vh - 74px); }
    Client booking flow (/book) — warm, calm, editorial. Its own world.
    ============================================================================ */
 body:has(.bk-page) .brandbar, body:has(.pt) .brandbar { display: none; }
+/* Fallback for browsers without :has() (Safari < 15.4, Firefox < 121): the
+   before-paint script in theme-init.js flags public pages with this class. */
+html.ec-chrome-off .brandbar { display: none; }
 body:has(.pt) .sitefoot { display: none; }
 .bk-page { --bk-accent: #2f8e93; min-height: 100vh; color-scheme: light; background:
     radial-gradient(1200px 600px at 50% -10%, #e4f0ef 0%, rgba(228,240,239,0) 60%),
@@ -5563,7 +5566,7 @@ body:has(.mapp) .sitefoot { display: none !important; }
 .mfield label { display: block; font-size: 12.5px; font-weight: 700; color: var(--muted); margin-bottom: 6px; }
 .mfield input, .mfield textarea, .minput { width: 100%; font: inherit; font-size: 15px; padding: 11px 13px; border: 1px solid var(--border); border-radius: var(--r-input); background: var(--surface); color: var(--ink); box-sizing: border-box; }
 .mfield textarea { resize: vertical; }
-.mflow-foot { display: flex; gap: 9px; padding: 12px 16px calc(env(safe-area-inset-bottom, 0px) + 14px); border-top: 1px solid var(--line); background: var(--bar); backdrop-filter: blur(10px); }
+.mflow-foot { display: flex; gap: 9px; padding: 12px 16px calc(env(safe-area-inset-bottom, 0px) + 14px); border-top: 1px solid var(--line); background: var(--bar); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
 .mmsg { font-size: 13px; padding: 9px 12px; border-radius: 10px; margin-top: 10px; }
 .mmsg.err { background: var(--err-bg); color: var(--err-ink); }
 .mmsg.ok { background: var(--ok-bg); color: var(--ok-ink); }
