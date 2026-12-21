@@ -2123,7 +2123,11 @@ body:has(.biz) { background: var(--panel); }
 .biz .bal-tot { font-weight: 700; font-variant-numeric: tabular-nums; }
 .biz .bal-invoice { color: var(--indigo); font-weight: 600; font-size: 13px; text-decoration: none; white-space: nowrap; }
 .biz .bal-invoice:hover { text-decoration: underline; }
-.biz .bal-acts { display: inline-flex; gap: 14px; align-items: center; justify-content: flex-end; }
+.biz .bal-acts { display: inline-flex; gap: 12px; align-items: center; justify-content: flex-end; }
+.biz .bal-collect { border: none; background: var(--teal-deep, #1f6b6f); color: #fff; font-weight: 700; font-size: 12.5px; border-radius: 8px; padding: 6px 12px; cursor: pointer; white-space: nowrap; }
+.biz .bal-collect:hover { filter: brightness(1.06); }
+.biz .bal-discount { border: none; background: transparent; color: var(--muted); font-weight: 600; font-size: 13px; cursor: pointer; white-space: nowrap; border-bottom: 1px dotted var(--faint, #b8bec9); padding: 0; }
+.biz .bal-discount:hover { color: var(--ink); border-bottom-color: currentColor; }
 .biz .bal-edit { color: var(--ink); font-weight: 600; font-size: 13px; text-decoration: none; white-space: nowrap; border-bottom: 1px dotted var(--faint, #b8bec9); }
 .biz .bal-edit:hover { color: var(--teal-deep, #1f6b6f); border-bottom-color: currentColor; }
 @media (max-width: 900px) { .biz .bal-kpis { grid-template-columns: 1fr; } }

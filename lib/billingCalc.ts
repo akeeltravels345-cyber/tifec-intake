@@ -57,7 +57,7 @@ export function collectedAtVisit(s: BillingSession): number {
  *  what's collected). 0 for insured, paid-in-full, or waived self-pay. */
 export function selfPayOutstanding(s: BillingSession): number {
   if (s.insurerId || s.selfPayStatus !== "owing") return 0;
-  return round2(Math.max(0, (s.totalCost || 0) - (s.copayCollected || 0)));
+  return round2(Math.max(0, (s.totalCost || 0) - (s.copayCollected || 0) - (s.discountAmount || 0)));
 }
 /** The fee written off on a waived self-pay visit (0 otherwise). */
 export function selfPayWaived(s: BillingSession): number {
@@ -73,7 +73,20 @@ export function proBono(s: BillingSession): number {
 export function uncollectedCopay(s: BillingSession): number {
   if (!s.insurerId || s.selfPayStatus === "waived") return 0;
   const due = s.copayDue == null ? s.copayCollected : s.copayDue;
-  return round2(Math.max(0, (due || 0) - (s.copayCollected || 0)));
+  return round2(Math.max(0, (due || 0) - (s.copayCollected || 0) - (s.discountAmount || 0)));
+}
+/** What a client was forgiven on this visit as a DISCOUNT (a write-down of owed
+ *  co-pay or self-pay). Its own category — never revenue, collected, or payout. */
+export function clientDiscount(s: BillingSession): number {
+  const d = Math.max(0, s.discountAmount || 0);
+  if (d <= 0) return 0;
+  if (s.insurerId) {
+    if (s.selfPayStatus === "waived") return 0;
+    const due = s.copayDue == null ? s.copayCollected : s.copayDue;
+    return round2(Math.min(d, Math.max(0, (due || 0) - (s.copayCollected || 0))));
+  }
+  if (s.selfPayStatus !== "owing") return 0;
+  return round2(Math.min(d, Math.max(0, (s.totalCost || 0) - (s.copayCollected || 0))));
 }
 /** Co-pay that was DUE but deliberately WAIVED (written off, never chased). */
 export function waivedCopay(s: BillingSession): number {
@@ -167,6 +180,7 @@ export interface ClinicianMonth {
   outstandingThisMonth: number;  // insurance portion of this month's visits not yet billed
   uncollectedCopay: number;      // co-pay due at this month's visits, not collected, still OWED (invoice)
   waivedCopay: number;           // co-pay due at this month's visits, deliberately WAIVED (written off)
+  clientDiscount?: number;       // owed co-pay/self-pay forgiven as a DISCOUNT this month (write-down)
   proBono: number;               // fee value of this month's PRO BONO visits (free care given)
   // cashflow ("money actually in this month" — drives payout)
   insuranceBilledThisMonth: number; // insurance cash collected this month (any visit month)
@@ -302,6 +316,7 @@ export function computeClinicianMonth(
     outstandingThisMonth: sumBy(visitsUnbilled, insurancePortion),
     uncollectedCopay: sumBy(visits, uncollectedCopay),
     waivedCopay: sumBy(visits, waivedCopay),
+    clientDiscount: sumBy(visits, clientDiscount),
     proBono: sumBy(visits, proBono),
     insuranceBilledThisMonth,
     insuranceThisMonthVisits,
@@ -341,6 +356,7 @@ export interface BusinessMonth {
   copays: number;             // co-pays collected this month
   uncollectedCopay: number;   // co-pay due this month, not collected, still owed (invoice)
   waivedCopay: number;        // co-pay due this month, deliberately waived (written off)
+  clientDiscount?: number;    // owed co-pay/self-pay forgiven as a discount this month (write-down)
   proBono: number;            // fee value of this month's pro bono visits (free care given)
   contractualWriteoff: number; // insurance billed written off (contractual) this month
   writeDown: number;          // insurance billed written down this month
@@ -368,6 +384,7 @@ export function computeBusinessMonth(perClinician: ClinicianMonth[], year: numbe
     copays: s((c) => c.copayThisMonth),
     uncollectedCopay: s((c) => c.uncollectedCopay),
     waivedCopay: s((c) => c.waivedCopay),
+    clientDiscount: s((c) => c.clientDiscount ?? 0),
     proBono: s((c) => c.proBono),
     contractualWriteoff: s((c) => c.contractualWriteoff),
     writeDown: s((c) => c.writeDown),
