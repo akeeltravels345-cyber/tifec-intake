@@ -11,12 +11,16 @@ const nowCayMin = () => { const d = new Date(Date.now() - CAY * 3600e3); return 
 const label12 = (min: number) => { const h = Math.floor(min / 60), m = min % 60; const ap = h < 12 ? "a" : "p"; const h12 = ((h + 11) % 12) + 1; return `${h12}${m ? ":" + String(m).padStart(2, "0") : ""}${ap}`; };
 const addDays = (d: string, n: number) => { const [y, m, dd] = d.split("-").map(Number); return new Date(Date.UTC(y, m - 1, dd + n)).toISOString().slice(0, 10); };
 const prettyDay = (d: string) => { const [y, m, dd] = d.split("-").map(Number); return new Date(Date.UTC(y, m - 1, dd)).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", timeZone: "UTC" }); };
+const dowShort = (d: string) => { const [y, m, dd] = d.split("-").map(Number); return new Date(Date.UTC(y, m - 1, dd)).toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" }); };
+const monDay = (d: string) => { const [y, m, dd] = d.split("-").map(Number); return new Date(Date.UTC(y, m - 1, dd)).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }); };
 
-export default function RoomBoard({ appts, clinicians, day, todayCayman }: {
+export default function RoomBoard({ appts, clinicians, day, todayCayman, view = "day", weekDays }: {
   appts: Appointment[];
   clinicians: { id: string; name: string }[];
   day: string;
   todayCayman: string;
+  view?: "day" | "week";
+  weekDays?: string[];
 }) {
   const nameOf = useMemo(() => {
     const m = new Map(clinicians.map((c) => [c.id, c.name]));
@@ -32,6 +36,13 @@ export default function RoomBoard({ appts, clinicians, day, todayCayman }: {
   const dayEndISO = `${day}T23:59:59.999-05:00`;
   const statuses: RoomStatus[] = useMemo(() => roomStatuses(appts, dayStartISO, dayEndISO), [appts, dayStartISO, dayEndISO]);
   const needRoom = useMemo(() => unassignedInPerson(appts, dayStartISO, dayEndISO), [appts, dayStartISO, dayEndISO]);
+
+  // Week grid: each room's uses per day across the Mon–Sun week.
+  const weekData = useMemo(() => {
+    if (view !== "week" || !weekDays) return [] as { d: string; statuses: RoomStatus[] }[];
+    return weekDays.map((d) => ({ d, statuses: roomStatuses(appts, `${d}T00:00:00.000-05:00`, `${d}T23:59:59.999-05:00`) }));
+  }, [view, weekDays, appts]);
+  const weekStart = weekDays?.[0] ?? day;
 
   // Timeline bounds: 8am–7pm, widened to fit anything booked outside that.
   const [startMin, endMin] = useMemo(() => {
@@ -51,14 +62,31 @@ export default function RoomBoard({ appts, clinicians, day, todayCayman }: {
 
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10, marginBottom: 6 }}>
         <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800, color: "var(--ink)" }}>Rooms</h1>
-        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <a href={`/schedule/rooms?day=${addDays(day, -1)}`} aria-label="Previous day" style={navBtn}>‹</a>
-          <a href={`/schedule/rooms?day=${todayCayman}`} style={{ ...navBtn, width: "auto", padding: "0 12px", fontWeight: 700, fontSize: 13 }}>Today</a>
-          <a href={`/schedule/rooms?day=${addDays(day, 1)}`} aria-label="Next day" style={navBtn}>›</a>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <div style={{ display: "inline-flex", border: "1px solid var(--line)", borderRadius: 9, overflow: "hidden" }}>
+            <a href={`/schedule/rooms?day=${day}`} style={segStyle(view === "day")}>Day</a>
+            <a href={`/schedule/rooms?view=week&day=${day}`} style={segStyle(view === "week")}>Week</a>
+          </div>
+          {view === "day" ? (
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <a href={`/schedule/rooms?day=${addDays(day, -1)}`} aria-label="Previous day" style={navBtn}>‹</a>
+              <a href={`/schedule/rooms?day=${todayCayman}`} style={{ ...navBtn, width: "auto", padding: "0 12px", fontWeight: 700, fontSize: 13 }}>Today</a>
+              <a href={`/schedule/rooms?day=${addDays(day, 1)}`} aria-label="Next day" style={navBtn}>›</a>
+            </div>
+          ) : (
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <a href={`/schedule/rooms?view=week&day=${addDays(weekStart, -7)}`} aria-label="Previous week" style={navBtn}>‹</a>
+              <a href={`/schedule/rooms?view=week&day=${todayCayman}`} style={{ ...navBtn, width: "auto", padding: "0 12px", fontWeight: 700, fontSize: 13 }}>This week</a>
+              <a href={`/schedule/rooms?view=week&day=${addDays(weekStart, 7)}`} aria-label="Next week" style={navBtn}>›</a>
+            </div>
+          )}
         </div>
       </div>
-      <p style={{ margin: "0 0 16px", color: "var(--muted)", fontSize: 14, fontWeight: 600 }}>{prettyDay(day)}{isToday ? " · today" : ""}</p>
+      <p style={{ margin: "0 0 16px", color: "var(--muted)", fontSize: 14, fontWeight: 600 }}>
+        {view === "week" ? `Week of ${monDay(weekStart)} – ${monDay(addDays(weekStart, 6))}` : `${prettyDay(day)}${isToday ? " · today" : ""}`}
+      </p>
 
+      {view === "day" && (<>
       {/* Available-at-a-time strip */}
       <div style={{ background: "var(--card)", border: "1px solid var(--line)", borderRadius: 14, padding: "14px 16px", marginBottom: 18 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 12 }}>
@@ -151,6 +179,56 @@ export default function RoomBoard({ appts, clinicians, day, todayCayman }: {
           </div>
         </div>
       )}
+      </>)}
+
+      {view === "week" && (
+        <div style={{ overflowX: "auto", border: "1px solid var(--line)", borderRadius: 12 }}>
+          <table style={{ width: "100%", minWidth: 680, borderCollapse: "collapse", fontSize: 12 }}>
+            <thead>
+              <tr>
+                <th style={{ ...wkCell, textAlign: "left", width: 96, background: "var(--card)" }}>Room</th>
+                {weekData.map(({ d }) => (
+                  <th key={d} style={{ ...wkCell, background: d === todayCayman ? "rgba(40,100,200,.1)" : "var(--card)", color: "var(--ink)" }}>
+                    {dowShort(d)}
+                    <div style={{ fontSize: 10.5, fontWeight: 600, color: "var(--muted)" }}>{monDay(d)}</div>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {ROOMS.map((room) => (
+                <tr key={room.id}>
+                  <td style={{ ...wkCell, textAlign: "left", fontWeight: 800, color: "var(--ink)", background: "var(--card)" }}>
+                    {room.short}
+                    {room.ownerId === null && <div style={{ fontSize: 9.5, fontWeight: 700, color: "var(--muted)" }}>shared</div>}
+                  </td>
+                  {weekData.map(({ d, statuses }) => {
+                    const st = statuses.find((s) => s.room.id === room.id);
+                    const uses = st?.uses ?? [];
+                    return (
+                      <td key={d} style={{ ...wkCell, verticalAlign: "top", background: d === todayCayman ? "rgba(40,100,200,.05)" : "var(--panel)" }}>
+                        {uses.length === 0
+                          ? <span style={{ color: "var(--muted)", fontWeight: 600 }}>{room.shareable ? "free" : "—"}</span>
+                          : <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                              {uses.map((u) => (
+                                <div key={u.apptId} title={`${u.clientName || "Session"} · ${nameOf(u.clinicianId)} · ${label12(cayMin(u.startAt))}–${label12(cayMin(u.endAt))}`}
+                                  style={{ borderRadius: 5, padding: "2px 5px", lineHeight: 1.25, textAlign: "left",
+                                    background: u.borrowed ? "rgba(180,120,20,.16)" : "var(--appt-ip-bg, rgba(40,100,200,.14))",
+                                    borderLeft: `3px solid ${u.borrowed ? "#b4781e" : "var(--appt-ip-bar, #2864c8)"}`, color: "var(--ink)" }}>
+                                  <b style={{ display: "block" }}>{label12(cayMin(u.startAt))}</b>
+                                  <span style={{ opacity: .85, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", display: "block" }}>{shortName(u.clinicianId)}{u.borrowed ? " ·borrow" : ""}</span>
+                                </div>
+                              ))}
+                            </div>}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       <p style={{ marginTop: 20, fontSize: 12, color: "var(--muted)", lineHeight: 1.5 }}>
         Rooms fill from the calendar: an in-person visit uses its clinician&apos;s own office unless another room is chosen for it on the appointment. Dr. Latty&apos;s and Mrs. Hamilton&apos;s rooms open to others when their owner has no in-person session; the upstairs room is shared; Dr. O&apos;Connor&apos;s room is kept for him.
@@ -160,3 +238,5 @@ export default function RoomBoard({ appts, clinicians, day, todayCayman }: {
 }
 
 const navBtn: React.CSSProperties = { display: "inline-flex", alignItems: "center", justifyContent: "center", width: 34, height: 34, borderRadius: 9, border: "1px solid var(--line)", background: "var(--card)", color: "var(--ink)", fontWeight: 800, fontSize: 18, textDecoration: "none" };
+const segStyle = (active: boolean): React.CSSProperties => ({ display: "inline-flex", alignItems: "center", padding: "0 14px", height: 34, fontSize: 13, fontWeight: 700, textDecoration: "none", background: active ? "var(--accent, #2864c8)" : "var(--card)", color: active ? "#fff" : "var(--muted)" });
+const wkCell: React.CSSProperties = { border: "1px solid var(--line)", padding: "6px 7px", textAlign: "center", verticalAlign: "middle" };

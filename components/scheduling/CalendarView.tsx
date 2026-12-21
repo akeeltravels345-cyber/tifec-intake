@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Appointment, AppointmentType, AppointmentMode, AppointmentStatus, DayHours, DateOverride } from "@/lib/scheduling";
 import { getClinician } from "@/lib/clinicians";
-import { ROOMS, ROOM_ANSWER_KEY, ownerRoomOf } from "@/lib/rooms";
+import { ROOMS, ROOM_ANSWER_KEY, ownerRoomOf, getRoom, roomIdForAppointment } from "@/lib/rooms";
 import AppointmentEmailHistory from "./AppointmentEmailHistory";
 
 interface Clin { id: string; name: string; }
@@ -796,20 +796,38 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
                   {/* In-person uses the clinician's own office by default; pick a
                       different room (a borrowed office, or the shared upstairs
                       space) when needed. Feeds the Rooms availability board. */}
-                  {draft.mode !== "virtual" && (
-                    <label className="cal-f"><span>Room</span>
-                      <select
-                        value={(draft.answers || []).find((a) => a.questionId === ROOM_ANSWER_KEY)?.value || ""}
-                        onChange={(e) => {
-                          const v = e.target.value;
-                          const rest = (draft.answers || []).filter((a) => a.questionId !== ROOM_ANSWER_KEY);
-                          setDraft({ ...draft, answers: v ? [...rest, { questionId: ROOM_ANSWER_KEY, label: "Room", value: v }] : rest });
-                        }}>
-                        <option value="">{draft.clinicianId && ownerRoomOf(draft.clinicianId) ? `Auto — ${ownerRoomOf(draft.clinicianId)!.name}` : "Auto — pick a room"}</option>
-                        {ROOMS.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-                      </select>
-                    </label>
-                  )}
+                  {draft.mode !== "virtual" && (() => {
+                    // Flag rooms already taken at this slot so staff don't double-book.
+                    // Occupancy is derived the same way the Rooms board does it.
+                    const chosen = (draft.answers || []).find((a) => a.questionId === ROOM_ANSWER_KEY)?.value || "";
+                    const haveTime = !!draft._date && draft._startMin != null;
+                    const dStart = haveTime ? Date.parse(utcFromCay(draft._date!, draft._startMin!)) : 0;
+                    const dEnd = haveTime ? Date.parse(utcFromCay(draft._date!, draft._startMin! + (draft._durMin || 50))) : 0;
+                    const busy = new Map<string, string>();
+                    if (haveTime) for (const a of appts) {
+                      if (a.id === draft.id) continue;
+                      const rid = roomIdForAppointment(a);
+                      if (rid && Date.parse(a.startAt) < dEnd && dStart < Date.parse(a.endAt)) busy.set(rid, a.clientName || "in use");
+                    }
+                    const auto = draft.clinicianId ? ownerRoomOf(draft.clinicianId) : undefined;
+                    const effective = chosen || auto?.id || "";
+                    const clash = effective && busy.has(effective) ? getRoom(effective) : null;
+                    return (
+                      <label className="cal-f"><span>Room</span>
+                        <select
+                          value={chosen}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            const rest = (draft.answers || []).filter((a) => a.questionId !== ROOM_ANSWER_KEY);
+                            setDraft({ ...draft, answers: v ? [...rest, { questionId: ROOM_ANSWER_KEY, label: "Room", value: v }] : rest });
+                          }}>
+                          <option value="">{auto ? `Auto — ${auto.name}${busy.has(auto.id) ? " (in use)" : ""}` : "Auto — pick a room"}</option>
+                          {ROOMS.map((r) => <option key={r.id} value={r.id}>{r.name}{busy.has(r.id) ? " — in use" : ""}</option>)}
+                        </select>
+                        {clash && <small style={{ color: "#b4781e", fontWeight: 600, marginTop: 4 }}>{clash.name} is already in use at this time — pick another room.</small>}
+                      </label>
+                    );
+                  })()}
                   {/* Virtual appointments show a video-link field (auto created on save when left blank). */}
                   {draft.mode !== "in_person" && (
                     <div className="cal-f grow"><span>Video link</span>
