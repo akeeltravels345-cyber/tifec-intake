@@ -132,7 +132,7 @@ export default async function TodayPage() {
   // Admin / creator Today: system health (crashes + broken links reported this
   // week), how the system's being used this month, and who's active. The things
   // the builder actually watches — not intake or billing ops.
-  let errCrash = 0, err404 = 0, apptsMonth = 0, seenMonth = 0, newClientsMonth = 0, noShowMonth = 0, activeStaff = 0, fixesPending = 0;
+  let errCrash = 0, err404 = 0, emailFail = 0, apptsMonth = 0, seenMonth = 0, newClientsMonth = 0, noShowMonth = 0, activeStaff = 0, fixesPending = 0;
   if (admin) {
     const sinceWeek = Date.now() - 7 * 86400000;
     const ym2 = caymanYearMonth();
@@ -142,6 +142,7 @@ export default async function TodayPage() {
       if (Date.parse(r.created_at) < sinceWeek) continue;
       if (r.category === "Auto-report: page crash") errCrash++;
       else if (r.category === "Auto-report: broken link (404)") err404++;
+      else if (r.category === "Email delivery failure") emailFail++;
     }
     apptsMonth = sc.total; seenMonth = sc.seen; newClientsMonth = sc.newClients; noShowMonth = sc.noShow;
     const active = new Set<string>();
@@ -186,6 +187,7 @@ export default async function TodayPage() {
   ];
   const adminAttention: { label: string; href: string; tone?: "warn" }[] = [];
   if (fixesPending > 0) adminAttention.push({ label: `${fixesPending} auto-fix${fixesPending === 1 ? "" : "es"} waiting for your approval`, href: "/admin", tone: "warn" });
+  if (emailFail > 0) adminAttention.push({ label: `${emailFail} client email${emailFail === 1 ? "" : "s"} failed to send this week`, href: "/admin", tone: "warn" });
   if (errTotal > 0) adminAttention.push({ label: `${errTotal} system error${errTotal === 1 ? "" : "s"} reported this week`, href: "/admin", tone: "warn" });
   if (openTickets > 0) adminAttention.push({ label: `${openTickets} ${openTickets === 1 ? "ticket needs" : "tickets need"} you`, href: "/team/tickets", tone: "warn" });
   if (teamUnread > 0) adminAttention.push({ label: `${teamUnread} unread message${teamUnread === 1 ? "" : "s"}`, href: "/team" });

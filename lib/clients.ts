@@ -918,7 +918,39 @@ export async function recordSentEmail(id: string, entry: Omit<SentEmail, "id" | 
   if (!client) return null;
   const row: SentEmail = { id: randomId(), at: new Date().toISOString(), ...entry };
   const list = [...(client.profile.sentEmails ?? []), row];
-  return updateClient(id, client.insurerId, { ...client.profile, sentEmails: list });
+  const saved = await updateClient(id, client.insurerId, { ...client.profile, sentEmails: list });
+  // A client email that didn't send raises an in-app alert (dashboard + bell) so
+  // staff can fix the address and resend. Best-effort — never breaks logging.
+  if (!entry.ok) { try { await alertClientEmailFailure(id, entry.kind, entry.reason || "unknown error"); } catch { /* non-fatal */ } }
+  return saved;
+}
+
+// Human labels for the alert — no client name or address, just what was tried.
+const EMAIL_KIND_LABEL: Record<SentEmailKind, string> = {
+  invoice: "invoice", claim: "insurance claim", booking: "booking confirmation",
+  intake: "intake invite", reminder: "appointment reminder", reschedule: "reschedule notice",
+  cancel: "cancellation notice", waitlist: "waitlist offer", birthday: "birthday greeting",
+  portal: "portal link", other: "email",
+};
+
+/** A client email came back failed: record a dashboard issue (shown on /admin and
+ *  counted on Today) and ping every admin/owner's notification bell. Carries the
+ *  failure reason and a link to the client to resend, but no client name or email
+ *  in the plaintext stores (same privacy rule as the rest of our notifications). */
+async function alertClientEmailFailure(clientId: string, kind: SentEmailKind, reason: string): Promise<void> {
+  const label = EMAIL_KIND_LABEL[kind] || "email";
+  const href = `/billing/clients/${clientId}`;
+  try {
+    const { insertFeedback } = await import("./feedback");
+    await insertFeedback("Email delivery failure", `A client ${label} email could not be sent: ${reason}\nOpen the client to check the address and resend: ${href}`, "system");
+  } catch { /* non-fatal */ }
+  try {
+    const [{ notifyClinician }, { CLINICIANS }] = await Promise.all([import("./notifications"), import("./clinicians")]);
+    const recipients = CLINICIANS.filter((c) => c.contact === "admin" || c.contact === "owner");
+    await Promise.all(recipients.map((c) => notifyClinician(c.id, {
+      type: "alert", title: "A client email didn't send", body: `${label} · ${reason}`, url: href,
+    }).catch(() => {})));
+  } catch { /* non-fatal */ }
 }
 
 /** The client-hub id whose own email (or guardian email) matches, or null.
