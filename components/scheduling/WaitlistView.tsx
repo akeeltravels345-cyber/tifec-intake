@@ -88,7 +88,7 @@ export default function WaitlistView({ initial, handled = [], openings = [] }: {
               </div>
               <div className="wl2-actions">
                 {r.status !== "offered" && <button onClick={() => set(r.id, "offered")}>Mark contacted</button>}
-                <button className="ok" onClick={() => set(r.id, "booked")}>Booked</button>
+                <button className="ok" onClick={() => set(r.id, "booked")}>Mark booked</button>
                 <button className="rm" onClick={() => set(r.id, "removed")}>Remove</button>
               </div>
             </div>
