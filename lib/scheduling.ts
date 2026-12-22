@@ -1047,7 +1047,9 @@ export async function monthlyCapacityMinutes(clinicianIds: string[], year: numbe
 
 // =============================================================================
 // Waitlist — when a client can't find a time (or a group is full), they join a
-// list; staff work it and reach out when a slot frees. (No auto-email yet.)
+// list. When a matching slot frees (a cancellation), everyone matching is emailed
+// a one-tap claim link automatically (see lib/waitlistOffers + schedulingEmails);
+// staff can also work the list by hand. Status flows waiting -> offered -> booked.
 //   Postgres: scheduling_waitlist   Local: data/scheduling-waitlist.local.json
 // =============================================================================
 

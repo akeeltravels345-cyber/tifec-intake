@@ -5,7 +5,7 @@ import { appointmentInvite } from "./ical";
 import { caymanWhen } from "./caymanTime";
 import { type Appointment, listAppointmentTypes, setWaitlistStatus } from "./scheduling";
 import { getClinician, isPublicBookable } from "./clinicians";
-import { matchingWaiters, createOfferForSlot } from "./waitlistOffers";
+import { matchingWaiters, createOfferForSlot, expireStaleOffers } from "./waitlistOffers";
 
 const firstNameOf = (full: string) => full.trim().split(/\s+/)[0] || undefined;
 const organizerEmail = () => process.env.SMTP_FROM || process.env.SMTP_USER || undefined;
@@ -124,6 +124,9 @@ export async function offerFreedSlotToWaitlist(a: Appointment, origin: string): 
     // a practicum/trainee bookable only via a private link).
     const freedClin = getClinician(a.clinicianId);
     if (!freedClin || !isPublicBookable(freedClin)) return 0;
+    // Release anyone frozen in "offered" by an earlier, now-lapsed offer so they
+    // are eligible for this freed slot too.
+    await expireStaleOffers().catch(() => {});
     const matched = await matchingWaiters(a.clinicianId, a.typeId);
     if (!matched.length) return 0;
     const made = await createOfferForSlot(a, matched);

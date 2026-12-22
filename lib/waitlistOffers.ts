@@ -12,7 +12,7 @@
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
-import { type AppointmentMode, type Appointment, listWaitlist } from "@/lib/scheduling";
+import { type AppointmentMode, type Appointment, listWaitlist, setWaitlistStatus } from "@/lib/scheduling";
 
 export interface WaitOffer {
   id: string;
@@ -127,6 +127,69 @@ export async function winOffer(id: string, entryId: string): Promise<boolean> {
   if (i < 0 || all[i].status !== "open") return false;
   all[i].status = "claimed"; all[i].claimedEntryId = entryId; writeJson(FILE, all);
   return true;
+}
+
+/** Mark a single open offer "expired" (best-effort; only flips an still-open row). */
+async function markOfferExpired(id: string): Promise<void> {
+  try {
+    if (usePostgres) { const sql = await pg(); await sql`UPDATE scheduling_offers SET status='expired' WHERE id=${id} AND status='open'`; return; }
+    const all = readJson<WaitOffer[]>(FILE, []); const i = all.findIndex((o) => o.id === id); if (i >= 0 && all[i].status === "open") { all[i].status = "expired"; writeJson(FILE, all); }
+  } catch { /* non-fatal */ }
+}
+
+/** Release anyone stuck in "offered" after their offer lapsed. An offer nobody
+ *  claimed before the slot started would otherwise leave every notified person
+ *  frozen as "offered" forever — and the matcher only picks "waiting", so they'd
+ *  be skipped for every future opening. Here we mark lapsed open offers "expired"
+ *  and put their still-"offered" waitlisters back to "waiting" so they're eligible
+ *  again. Best-effort; a no-op before the offers table is migrated. Returns how
+ *  many people were put back on the list. */
+export async function expireStaleOffers(nowISO = new Date().toISOString()): Promise<number> {
+  try {
+    const lapsed = (await listOffers()).filter((o) => o.status === "open" && o.expiresAt <= nowISO);
+    if (!lapsed.length) return 0;
+    const statusById = new Map((await listWaitlist(true)).map((w) => [w.id, w.status]));
+    let reset = 0;
+    for (const o of lapsed) {
+      await markOfferExpired(o.id);
+      for (const id of o.notifiedEntryIds) {
+        if (statusById.get(id) === "offered") {
+          await setWaitlistStatus(id, "waiting");
+          statusById.set(id, "waiting"); // don't release the same person twice
+          reset++;
+        }
+      }
+    }
+    return reset;
+  } catch { return 0; }
+}
+
+export interface WaitlistBookingSummary {
+  booked: number;        // waitlisters booked off the list, all time
+  bookedAuto: number;    // of those, who claimed the auto-offer email themselves
+  bookedManual: number;  // of those, who a staff member marked booked by hand
+  offered: number;       // freed slots offered to the waitlist, all time
+  notified: number;      // offer emails sent, all time
+  waiting: number;       // people currently still waiting
+}
+
+/** All-time "booked from the waitlist" figures. Auto bookings come from claimed
+ *  offers (the client tapped their email link); manual ones are entries a staff
+ *  member marked booked. Guarded, so all zeros before the offers table exists. */
+export async function waitlistBookingSummary(clinicianId?: string): Promise<WaitlistBookingSummary> {
+  const [offers, all] = await Promise.all([listOffers(), listWaitlist(true)]);
+  const scoped = (cid: string) => !clinicianId || cid === clinicianId;
+  const claimedEntryIds = new Set(
+    offers.filter((o) => (o.status === "claimed" || !!o.claimedApptId) && scoped(o.clinicianId))
+      .map((o) => o.claimedEntryId).filter((v): v is string => !!v),
+  );
+  const mine = (cid: string | null) => !clinicianId || !cid || cid === clinicianId;
+  const bookedEntries = all.filter((w) => w.status === "booked" && mine(w.clinicianId));
+  const bookedAuto = bookedEntries.filter((w) => claimedEntryIds.has(w.id)).length;
+  const offered = offers.filter((o) => scoped(o.clinicianId)).length;
+  const notified = offers.filter((o) => scoped(o.clinicianId)).reduce((n, o) => n + o.notifiedEntryIds.length, 0);
+  const waiting = all.filter((w) => w.status === "waiting" && mine(w.clinicianId)).length;
+  return { booked: bookedEntries.length, bookedAuto, bookedManual: bookedEntries.length - bookedAuto, offered, notified, waiting };
 }
 
 /** Record the booked appointment on a claimed offer (best-effort). */

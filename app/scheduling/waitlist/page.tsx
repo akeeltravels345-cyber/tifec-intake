@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { getBillingUser } from "@/lib/billingRole";
 import { isSystemAdmin, getClinician, CLINICIANS, isPublicBookable } from "@/lib/clinicians";
 import { listWaitlist, listAppointmentTypes } from "@/lib/scheduling";
-import { lastAutoOfferByEntry } from "@/lib/waitlistOffers";
+import { lastAutoOfferByEntry, expireStaleOffers, waitlistBookingSummary } from "@/lib/waitlistOffers";
 import WaitlistView, { type OpeningRow } from "@/components/scheduling/WaitlistView";
 import { findWaitlistOpenings } from "@/lib/waitlistOpenings";
 import ScheduleTabs from "@/components/scheduling/ScheduleTabs";
@@ -28,9 +28,13 @@ export default async function WaitlistPage() {
   // The practice owner manages scheduling config too, not only the admin account.
   if (!isSystemAdmin(user.clinician) && user.clinician.contact !== "owner") redirect("/today");
 
+  // First release anyone frozen in "offered" by an offer that lapsed unclaimed,
+  // so the list and openings below reflect who's really still eligible.
+  await expireStaleOffers().catch(() => {});
+
   // Include handled (booked/removed) entries too, so an accidental click can be
   // undone — the view shows them under a collapsible "recently handled" list.
-  const [entries, types, autoOffered] = await Promise.all([listWaitlist(true), listAppointmentTypes(), lastAutoOfferByEntry()]);
+  const [entries, types, autoOffered, stats] = await Promise.all([listWaitlist(true), listAppointmentTypes(), lastAutoOfferByEntry(), waitlistBookingSummary()]);
   const decorate = (e: (typeof entries)[number]) => ({
     ...e,
     typeName: types.find((t) => t.id === e.typeId)?.name || "",
@@ -57,7 +61,7 @@ export default async function WaitlistPage() {
   return (
     <div className="sh-wrap sched-page">
       <ScheduleTabs me={user.clinician} active="waitlist" />
-      <WaitlistView initial={active} handled={handled} openings={openings} />
+      <WaitlistView initial={active} handled={handled} openings={openings} stats={stats} />
     </div>
   );
 }

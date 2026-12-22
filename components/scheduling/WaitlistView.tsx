@@ -2,13 +2,14 @@
 
 import { useRef, useState } from "react";
 import type { WaitlistEntry, WaitStatus } from "@/lib/scheduling";
+import type { WaitlistBookingSummary } from "@/lib/waitlistOffers";
 
 interface Row extends WaitlistEntry { typeName: string; clinicianName: string; autoOfferedAt?: string | null; }
 
 /** A free slot that fits one waiting person (see lib/waitlistOpenings). */
 export interface OpeningRow { entryId: string; label: string; clinicianName: string; lengthMin: number; }
 
-export default function WaitlistView({ initial, handled = [], openings = [] }: { initial: Row[]; handled?: Row[]; openings?: OpeningRow[] }) {
+export default function WaitlistView({ initial, handled = [], openings = [], stats }: { initial: Row[]; handled?: Row[]; openings?: OpeningRow[]; stats?: WaitlistBookingSummary }) {
   const [rows, setRows] = useState<Row[]>(initial);
   const [done, setDone] = useState<Row[]>(handled);
   const [undo, setUndo] = useState<{ row: Row; prev: WaitStatus } | null>(null);
@@ -55,6 +56,22 @@ export default function WaitlistView({ initial, handled = [], openings = [] }: {
         <h1 className="wl2-h1">Waitlist</h1>
         <p className="wl2-sub">When an appointment is cancelled, everyone here who matches that slot is emailed automatically and whoever claims first gets it. The buttons below are just your own notes — they don&apos;t email anyone.</p>
       </div>
+
+      {stats && (stats.booked > 0 || stats.offered > 0 || stats.waiting > 0) && (
+        <div className="wl2-stats">
+          <div className="wl2-statrow">
+            <div className="wl2-stat"><b>{stats.booked}</b><span>booked from waitlist</span></div>
+            <div className="wl2-stat"><b>{stats.offered}</b><span>slots offered</span></div>
+            <div className="wl2-stat"><b>{stats.notified}</b><span>offer emails sent</span></div>
+            <div className="wl2-stat"><b>{stats.waiting}</b><span>waiting now</span></div>
+          </div>
+          {stats.booked > 0 && (
+            <p className="wl2-statnote">
+              Of {stats.booked} booked from the waitlist, {stats.bookedAuto} claimed the auto-offer email{stats.bookedManual > 0 ? ` and ${stats.bookedManual} ${stats.bookedManual === 1 ? "was" : "were"} marked booked by staff` : ""}. All time.
+            </p>
+          )}
+        </div>
+      )}
 
       {undo && (
         <div style={{ display: "flex", alignItems: "center", gap: 12, background: "var(--card)", border: "1px solid var(--line)", borderRadius: 10, padding: "10px 14px", margin: "0 0 14px" }}>
@@ -144,7 +161,7 @@ export default function WaitlistView({ initial, handled = [], openings = [] }: {
                       {r.email && <span>{r.email}</span>}
                       {r.typeName && <span className="wl2-tag">{r.typeName}</span>}
                       {r.clinicianName && <span>prefers {r.clinicianName}</span>}
-                      <span className="wl2-when">joined {ago(r.createdAt)} ago</span>
+                      <span className="wl2-when">joined {agoPhrase(r.createdAt)}</span>
                     </div>
                   </div>
                   <div className="wl2-actions">
