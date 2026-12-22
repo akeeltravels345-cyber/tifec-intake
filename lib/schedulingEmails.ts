@@ -4,7 +4,7 @@ import { sendBrandedEmail } from "./email";
 import { appointmentInvite } from "./ical";
 import { caymanWhen } from "./caymanTime";
 import { type Appointment, listAppointmentTypes, setWaitlistStatus } from "./scheduling";
-import { getClinician } from "./clinicians";
+import { getClinician, isPublicBookable } from "./clinicians";
 import { matchingWaiters, createOfferForSlot } from "./waitlistOffers";
 
 const firstNameOf = (full: string) => full.trim().split(/\s+/)[0] || undefined;
@@ -120,6 +120,10 @@ export async function offerFreedSlotToWaitlist(a: Appointment, origin: string): 
   try {
     // Only future, real appointments are worth re-offering.
     if (a.kind !== "appointment" || Date.parse(a.startAt) <= Date.now()) return 0;
+    // Never offer a non-public clinician's slot to the public waitlist (e.g. Nick,
+    // a practicum/trainee bookable only via a private link).
+    const freedClin = getClinician(a.clinicianId);
+    if (!freedClin || !isPublicBookable(freedClin)) return 0;
     const matched = await matchingWaiters(a.clinicianId, a.typeId);
     if (!matched.length) return 0;
     const made = await createOfferForSlot(a, matched);

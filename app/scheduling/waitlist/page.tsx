@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { getBillingUser } from "@/lib/billingRole";
-import { isSystemAdmin, getClinician, CLINICIANS, isBookableClinician } from "@/lib/clinicians";
+import { isSystemAdmin, getClinician, CLINICIANS, isPublicBookable } from "@/lib/clinicians";
 import { listWaitlist, listAppointmentTypes } from "@/lib/scheduling";
 import { lastAutoOfferByEntry } from "@/lib/waitlistOffers";
 import WaitlistView, { type OpeningRow } from "@/components/scheduling/WaitlistView";
@@ -9,8 +9,10 @@ import ScheduleTabs from "@/components/scheduling/ScheduleTabs";
 
 export const dynamic = "force-dynamic";
 
-// Clinicians a client can be booked with (public + private-booking practicum), not test accounts.
-const bookableIds = CLINICIANS.filter((c) => isBookableClinician(c) && !c.test).map((c) => c.id);
+// Clinicians the PUBLIC can book — excludes practicum/trainee clinicians (e.g. Nick,
+// privateBooking only) and test accounts, so an opening is never suggested with someone
+// a waitlisted client couldn't actually book.
+const bookableIds = CLINICIANS.filter((c) => isPublicBookable(c) && !c.test).map((c) => c.id);
 
 // "Tue, Dec 22 · 10:00 AM" in Cayman time.
 const slotLabel = (iso: string) => {

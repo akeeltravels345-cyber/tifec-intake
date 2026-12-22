@@ -47,7 +47,11 @@ export async function findWaitlistOpenings(
   for (const e of queue) {
     const t = types.find((x) => x.id === e.typeId && x.active && x.capacity <= 1);
     if (!t) continue; // no service chosen (or a group session) — can't size a slot
-    const clinicianIds = e.clinicianId ? [e.clinicianId] : bookableClinicianIds;
+    // Only consider publicly-bookable clinicians. If their preferred clinician
+    // isn't public (e.g. a practicum/trainee), skip rather than suggest someone
+    // the client can't actually book.
+    const clinicianIds = (e.clinicianId ? [e.clinicianId] : bookableClinicianIds).filter((id) => bookableClinicianIds.includes(id));
+    if (!clinicianIds.length) continue;
     let found: WaitlistOpening | null = null;
     for (let i = 0; i < days && !found; i++) {
       if (Date.now() - started > budgetMs) return out; // keep the page fast
