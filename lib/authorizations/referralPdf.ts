@@ -59,6 +59,9 @@ const FIELD = {
   serviceRequired: { x: 123, y: 390, max: 72 },
   referringPhysician: { x: 40, y: 531, max: 44 },
   dateOfReferral: { x: 438, y: 531, max: 16 },
+  // The treating clinician's name, printed just UNDER the "Referring Physician"
+  // label, so they sign the blank line above their own printed name.
+  signerName: { x: 36, y: 558.5, max: 46 },
 } as const;
 
 export type Urgency = "stat" | "urgent" | "semi" | "asap" | null;
@@ -89,7 +92,8 @@ export interface ReferralData {
   devicesCrutches?: boolean;
   devicesOxygen?: boolean;
   referredFor?: ReferredFor;
-  referringPhysician?: string;
+  referringPhysician?: string; // signature line — left blank for a hand signature
+  signerName?: string;         // treating clinician's name, printed under the label
   dateOfReferral?: string;
   financialStatus?: FinancialStatus;
 }
@@ -151,6 +155,7 @@ export async function referralPdf(d: ReferralData): Promise<Uint8Array> {
   tick(d.referredFor === "outpatient", CHECK.refOutpatient);
 
   text(d.referringPhysician, FIELD.referringPhysician);
+  text(d.signerName, FIELD.signerName, 8.5);
   text(d.dateOfReferral, FIELD.dateOfReferral);
 
   tick(d.financialStatus === "hsa", CHECK.finHsa);

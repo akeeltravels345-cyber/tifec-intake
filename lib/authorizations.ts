@@ -167,7 +167,7 @@ function dayFirst(iso?: string): string {
  *  value here is a DEFAULT the clinician can override on the edit screen. The
  *  Referring Physician line is left blank because the blank template already
  *  carries the name, and the form goes out unsigned for a hand signature. */
-export function buildReferralPrefill(client: Client): ReferralData {
+export function buildReferralPrefill(client: Client, clinicianName = ""): ReferralData {
   const p = client.profile;
   const a = p.address ?? {};
   const address = [a.line1, a.line2, a.city, a.region, a.postal].map((s) => (s ?? "").trim()).filter(Boolean).join(", ");
@@ -192,7 +192,8 @@ export function buildReferralPrefill(client: Client): ReferralData {
     devicesCrutches: false,
     devicesOxygen: false,
     referredFor: "outpatient",
-    referringPhysician: "",
+    referringPhysician: "", // signature line stays blank for a hand signature
+    signerName: clinicianName, // treating clinician, printed under the label
     dateOfReferral: dayFirst(caymanToday()),
     financialStatus: "hsa",
   };

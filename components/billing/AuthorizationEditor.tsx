@@ -107,7 +107,7 @@ export default function AuthorizationEditor({ clientId, authId, initial, updated
 
       <div style={grid}>
         {head("Referral footer")}
-        {text("Referring physician (blank = use pre-printed name)", "referringPhysician", { wide: true })}
+        {text("Clinician name (printed under the signature line; the line itself stays blank to sign)", "signerName", { wide: true })}
         {text("Date of referral", "dateOfReferral", { placeholder: "DD/MM/YYYY" })}
         {select("Financial status", "financialStatus", [["hsa", "H.S.A."], ["govt", "Govt. Employee / Dependant"], ["healthIns", "Health Ins."], ["self", "Self"], ["finAid", "Financial Aid"], ["", "— none —"]])}
       </div>
