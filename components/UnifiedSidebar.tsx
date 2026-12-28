@@ -57,7 +57,7 @@ function useGlowBudget(key: string): boolean {
 export default function UnifiedSidebar({ data, isDev = false }: { data: SidebarData; isDev?: boolean }) {
   const path = usePathname();
   const tab = useSearchParams().get("tab");
-  const { role, hasBilling, isAdmin, canSchedule, schedulingApp, meId, name, avatar, hasOwnClients, queueCount, needReview, teamUnread, openTickets, importPending, noteCount, notesEnabled, canSwitchViews, canAuthorizations, viewingAsRole, viewingAsName, switchTargets } = data;
+  const { role, hasBilling, isAdmin, canSchedule, schedulingApp, meId, name, avatar, hasOwnClients, queueCount, needReview, teamUnread, openTickets, importPending, noteCount, notesEnabled, canSwitchViews, canAuthorizations, authPending, viewingAsRole, viewingAsName, switchTargets } = data;
   const navGlow = useGlowBudget("copaynav");
   const notesGlow = useGlowBudget("notesnew");
   const handbookGlow = useGlowBudget("handbooknew");
@@ -95,7 +95,7 @@ export default function UnifiedSidebar({ data, isDev = false }: { data: SidebarD
   const uNotebook: Item = { href: "/notebook", label: "Notebook", icon: IcDoc, match: (p) => p.startsWith("/notebook") };
   // Authorizations work queue (owner/admin) — clients whose referral is expiring
   // or expired, plus (Phase 2) new referrals from the public portal.
-  const uAuthorizations: Item = { href: "/billing/authorizations", label: "Authorizations", icon: IcDoc, match: (p) => p.startsWith("/billing/authorizations") };
+  const uAuthorizations: Item = { href: "/billing/authorizations", label: "Authorizations", icon: IcDoc, badge: authPending, match: (p) => p.startsWith("/billing/authorizations") };
   let groups: Group[];
   if (schedulingApp) {
     // Standalone Scheduling app: scheduling-only navigation, nothing from

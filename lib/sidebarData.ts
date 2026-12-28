@@ -15,6 +15,7 @@ import { getAvatar } from "@/lib/users";
 import { listClients } from "@/lib/clients";
 import { isSchedulingApp } from "@/lib/appMode";
 import { canUseAuthorizations } from "@/lib/authorizations";
+import { countPendingReferrals } from "@/lib/referralInbox";
 
 export interface SidebarData {
   role: "owner" | "biller" | "clinician";
@@ -41,6 +42,8 @@ export interface SidebarData {
   canSwitchViews: boolean;
   // Owner/admin tester access to the Authorizations queue (canUseAuthorizations).
   canAuthorizations: boolean;
+  // Pending public-portal referrals awaiting review — the Authorizations badge.
+  authPending: number;
   viewingAsRole: "owner" | "biller" | "clinician" | null;
   viewingAsName: string | null;
   switchTargets: { owner: string | null; biller: string | null; clinician: string | null };
@@ -65,11 +68,16 @@ export async function getSidebarData(me: Clinician): Promise<SidebarData> {
   const billingFolks = CLINICIANS.filter((c) => hasBillingBeta(c));
   const pick = (r: "owner" | "biller" | "clinician") =>
     billingFolks.find((c) => !isSystemAdmin(c) && billingRoleOf(c) === r && (r !== "clinician" || !c.intakeHidden))?.id ?? null;
+  // Only the tester cohort sees the Authorizations queue; only compute its
+  // pending-referral badge for them, so we don't query the inbox for everyone.
+  const canAuth = hasBilling && canUseAuthorizations(billingRoleOf(me));
+  const authPending = canAuth ? await countPendingReferrals().catch(() => 0) : 0;
   return {
     role: billingRoleOf(me),
     hasBilling,
     canSwitchViews,
-    canAuthorizations: hasBilling && canUseAuthorizations(billingRoleOf(me)),
+    canAuthorizations: canAuth,
+    authPending,
     viewingAsRole: impersonating ? billingRoleOf(me) : null,
     viewingAsName: impersonating ? me.name : null,
     switchTargets: { owner: pick("owner"), biller: pick("biller"), clinician: pick("clinician") },
