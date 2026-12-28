@@ -6132,3 +6132,21 @@ body:has(.mapp) .sitefoot { display: none !important; }
 
 /* Schedule redesign, part 3: section heading on the combined Insights page. */
 .sched-page .sr-section { font: 500 22px "Newsreader", Georgia, serif; color: var(--ink); margin: 30px 0 12px; }
+
+/* Seasonal snow — winter only, staff screens (see components/Snow.tsx). A faint,
+   non-interactive overlay; pale blue so it reads on the light UI, soft white on dark. */
+.xsnow { position: fixed; inset: 0; z-index: 50; pointer-events: none; overflow: hidden; }
+.xsnow span {
+  position: absolute; top: -6vh; border-radius: 50%;
+  background: rgba(120, 155, 205, .9);
+  opacity: 0; will-change: transform, opacity;
+  animation-name: xsnowfall; animation-timing-function: linear; animation-iteration-count: infinite;
+}
+:root[data-theme="dark"] .xsnow span { background: rgba(255, 255, 255, .92); }
+@keyframes xsnowfall {
+  0%   { transform: translate3d(0, -6vh, 0); opacity: 0; }
+  12%  { opacity: var(--o, .6); }
+  88%  { opacity: var(--o, .6); }
+  100% { transform: translate3d(var(--drift, 20px), 108vh, 0); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .xsnow { display: none; } }
