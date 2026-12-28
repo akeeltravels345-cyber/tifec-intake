@@ -304,8 +304,8 @@ export default function InsuranceOverview({
         .ins-chip.warn { color: #b07a1e; }
         .ins-chip.warn i { background: #d9a441; }
 
-        .ins-body { display: flex; flex-direction: column; gap: 18px; }
-        .ins-block { display: flex; flex-direction: column; gap: 6px; }
+        .ins-body { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px 28px; align-items: start; }
+        .ins-block { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
         .ins-bhead { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
         .ins-bright { display: inline-flex; align-items: baseline; gap: 12px; }
         .ins-mlab { font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
