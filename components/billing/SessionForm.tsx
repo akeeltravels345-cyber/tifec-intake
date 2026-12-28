@@ -8,7 +8,7 @@ import { computeCopay } from "@/lib/billingCalc";
 interface InsurerOpt { id: string; name: string; copayType: "none" | "fixed" | "percentage"; copayRate: number; benefitRunOut?: "fullyCovered" | "clientPays" | "pause"; }
 interface CptVar { label: string; minutes: number; fee: number; }
 interface CptOpt { code: string; description: string; fee: number; hrs: number; variants?: CptVar[]; }
-interface ClientOpt { id?: string | null; first: string; last: string; insurerId: string | null; lastVisit: string; visits: number; referralEnd?: string | null; remainingBenefit?: number; }
+interface ClientOpt { id?: string | null; first: string; last: string; insurerId: string | null; lastVisit: string; visits: number; referralEnd?: string | null; remainingBenefit?: number; hasDiagnosis?: boolean; }
 const clientKey = (f: string, l: string) => `${f}|${l}`.toLowerCase().trim();
 
 const money = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -284,6 +284,13 @@ export default function SessionForm({ insurers, cptCodes, clients = [], forClini
   // insurer won't pay for it.
   const pastReferral = !!pickedReferralEnd && !!dos && dos > pickedReferralEnd;
 
+  // First date of service for an insured client with no diagnosis on file: an
+  // insurance claim needs an ICD-10 diagnosis (CMS-1500 box 21). Prompt the
+  // clinician to add one, but never block them from logging the charge.
+  const firstDos = mode === "new" || (selectedClient ? selectedClient.visits === 0 : false);
+  const needsDiagnosis = mode === "new" || (selectedClient ? !selectedClient.hasDiagnosis : false);
+  const promptDiagnosis = payMode === "insurance" && !!insurerId && firstDos && needsDiagnosis && !!first.trim();
+
   const shownClients = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return clients;
@@ -427,6 +434,14 @@ export default function SessionForm({ insurers, cptCodes, clients = [], forClini
                 <option value="">Choose the insurer…</option>
                 {insurers.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
               </select>
+            )}
+            {promptDiagnosis && (
+              <p className="ls-refwarn" style={{ background: "#eef4ff", color: "#2a4a86" }}>
+                This looks like <b>{first} {last}</b>&apos;s first insured visit and no diagnosis is on file. An insurance claim needs an ICD-10 diagnosis (box 21). You can still log this now;{" "}
+                {pickedId
+                  ? <>add the diagnosis on their <a href={`/billing/clients/${pickedId}#diagnosis`} target="_blank" rel="noopener" style={{ textDecoration: "underline", color: "inherit" }}>client profile</a> (opens in a new tab).</>
+                  : <>add the diagnosis on their client profile once the record is created.</>}
+              </p>
             )}
           </div>
           <div className="ls-field">

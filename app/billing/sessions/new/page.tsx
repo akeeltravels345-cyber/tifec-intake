@@ -64,9 +64,12 @@ export default async function NewSessionPage({ searchParams }: { searchParams: P
     if (prev) { if (!prev.id) prev.id = c.id; prev.referralEnd = c.profile.referral?.endDate ?? null; }
     else seen.set(key, { id: c.id, first, last, insurerId: c.insurerId, lastVisit: "", visits: 0, referralEnd: c.profile.referral?.endDate ?? null });
   }
+  // Which clients already have an ICD-10 diagnosis on file — drives the "add a
+  // diagnosis" prompt on a first insured visit.
+  const dxByClient = new Map(allClients.map((c) => [c.id, (c.profile.diagnosis?.length ?? 0) > 0]));
   const clients = [...seen.values()]
     .sort((a, b) => `${a.last} ${a.first}`.localeCompare(`${b.last} ${b.first}`))
-    .map((c) => ({ ...c, remainingBenefit: c.id ? remainingByClient.get(c.id) : undefined }));
+    .map((c) => ({ ...c, remainingBenefit: c.id ? remainingByClient.get(c.id) : undefined, hasDiagnosis: c.id ? (dxByClient.get(c.id) ?? false) : false }));
 
   // Which codes this clinician actually reaches for. Practice-wide only 5 of the
   // 39 codes have ever been used, so leading with their own habits beats a wall

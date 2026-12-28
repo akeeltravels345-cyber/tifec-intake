@@ -796,7 +796,7 @@ export default function ClientDetail({
       </div>
 
       {/* ---- Diagnoses ---- */}
-      <div className="su-sec">
+      <div className="su-sec" id="diagnosis">
         <div className="su-sechead"><h2 className="su-sech">Diagnoses</h2>
           <span className="su-hint">ICD-10 diagnoses (CMS-1500 box 21). Anyone on the record can edit; changes are logged.</span></div>
         <div className="su-card" style={{ padding: 16 }}>
