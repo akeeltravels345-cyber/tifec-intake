@@ -7,7 +7,11 @@ import { useEffect, useMemo, useState } from "react";
 // so it can't distract someone filling out a form or paying.
 const STAFF = ["/today", "/dashboard", "/billing", "/schedule", "/scheduling", "/team", "/notes", "/admin", "/account", "/m", "/waitlist"];
 
-type Flake = { left: number; size: number; dur: number; delay: number; drift: number; op: number };
+type Flake = { glyph: string; left: number; size: number; dur: number; delay: number; drift: number; spin: number; op: number };
+
+// Text-presentation snowflake glyphs (monochrome, so our colour applies — the
+// \uFE0E on the first stops Apple rendering it as a blue emoji).
+const GLYPHS = ["\u2744\uFE0E", "\u2745", "\u2746"];
 
 /** A faint, festive snow overlay. Shows only in winter (Dec-Feb), only on staff
  *  screens, and never when the device asks for reduced motion. Pure CSS motion
@@ -26,8 +30,10 @@ export default function Snow() {
 
   const flakes = useMemo<Flake[]>(() => {
     const r = (a: number, b: number) => a + Math.random() * (b - a);
-    return Array.from({ length: 50 }, () => ({
-      left: r(0, 100), size: r(2, 5.5), dur: r(7, 15), delay: -r(0, 15), drift: r(-45, 45), op: r(0.35, 0.7),
+    return Array.from({ length: 46 }, () => ({
+      glyph: GLYPHS[Math.floor(Math.random() * GLYPHS.length)],
+      left: r(0, 100), size: r(8, 17), dur: r(8, 16), delay: -r(0, 16), drift: r(-55, 55),
+      spin: r(-320, 320), op: r(0.3, 0.6),
     }));
   }, []);
 
@@ -41,14 +47,16 @@ export default function Snow() {
           key={i}
           style={{
             left: `${f.left}%`,
-            width: `${f.size}px`,
-            height: `${f.size}px`,
+            fontSize: `${f.size}px`,
             animationDuration: `${f.dur}s`,
             animationDelay: `${f.delay}s`,
             ["--drift" as string]: `${f.drift}px`,
+            ["--spin" as string]: `${f.spin}deg`,
             ["--o" as string]: f.op,
           } as React.CSSProperties}
-        />
+        >
+          {f.glyph}
+        </span>
       ))}
     </div>
   );

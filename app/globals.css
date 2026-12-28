@@ -6137,16 +6137,16 @@ body:has(.mapp) .sitefoot { display: none !important; }
    non-interactive overlay; pale blue so it reads on the light UI, soft white on dark. */
 .xsnow { position: fixed; inset: 0; z-index: 50; pointer-events: none; overflow: hidden; }
 .xsnow span {
-  position: absolute; top: -6vh; border-radius: 50%;
-  background: rgba(120, 155, 205, .9);
-  opacity: 0; will-change: transform, opacity;
+  position: absolute; top: -8vh; line-height: 1;
+  color: rgba(120, 155, 205, .95);
+  opacity: 0; will-change: transform, opacity; user-select: none;
   animation-name: xsnowfall; animation-timing-function: linear; animation-iteration-count: infinite;
 }
-:root[data-theme="dark"] .xsnow span { background: rgba(255, 255, 255, .92); }
+:root[data-theme="dark"] .xsnow span { color: rgba(255, 255, 255, .95); }
 @keyframes xsnowfall {
-  0%   { transform: translate3d(0, -6vh, 0); opacity: 0; }
-  12%  { opacity: var(--o, .6); }
-  88%  { opacity: var(--o, .6); }
-  100% { transform: translate3d(var(--drift, 20px), 108vh, 0); opacity: 0; }
+  0%   { transform: translate3d(0, -8vh, 0) rotate(0deg); opacity: 0; }
+  12%  { opacity: var(--o, .55); }
+  88%  { opacity: var(--o, .55); }
+  100% { transform: translate3d(var(--drift, 20px), 110vh, 0) rotate(var(--spin, 180deg)); opacity: 0; }
 }
 @media (prefers-reduced-motion: reduce) { .xsnow { display: none; } }
