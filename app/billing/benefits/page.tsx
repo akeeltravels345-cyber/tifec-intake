@@ -9,9 +9,9 @@ import BenefitRollover, { type RollRow } from "@/components/billing/BenefitRollo
 
 export const dynamic = "force-dynamic";
 
-// Biller review list: clients whose insurance funds need rolling into the new plan
-// year AND who have a deductible (so the roll isn't automatic). Clients without a
-// deductible roll over on their own and never reach this list.
+// Biller review list: clients whose funds rolled into the new plan year AND who
+// have a deductible, so the biller should confirm the carried-over amount. Clients
+// without a deductible roll over silently and never reach this list.
 export default async function BenefitsRolloverPage() {
   const user = await getBillingUser();
   if (!user) redirect("/login?next=/billing/benefits");

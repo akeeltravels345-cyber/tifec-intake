@@ -114,7 +114,7 @@ export default async function BillerHome({ searchParams }: { searchParams: Promi
       {fundsToReview > 0 && (
         <Link href="/billing/benefits" className="bo-nudge" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, textDecoration: "none", background: "#fff6e9", border: "1px solid #f0d9a8", borderRadius: 12, padding: "12px 16px", margin: "0 0 16px" }}>
           <span style={{ color: "#8a5a00", fontSize: ".92rem" }}>
-            <b>{fundsToReview} client{fundsToReview === 1 ? "" : "s"}</b> with a deductible need their {year} insurance funds reviewed. Clients without a deductible rolled over automatically.
+            <b>{fundsToReview} client{fundsToReview === 1 ? "" : "s"}</b> with a deductible rolled over to {year} and need their insurance funds checked. Clients without a deductible rolled over on their own.
           </span>
           <span style={{ color: "#8a5a00", fontWeight: 700, whiteSpace: "nowrap" }}>Review funds →</span>
         </Link>

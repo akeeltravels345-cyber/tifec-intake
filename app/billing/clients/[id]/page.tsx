@@ -92,10 +92,10 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
   // have the sessions) and shown on the record so clinicians see what's left.
   const benefit = client.profile.benefit
     ? (() => {
-        // Funds reset each calendar year. rollBenefit auto-advances the plan year
-        // for clients with NO deductible (the pool is simply full again); clients
-        // WITH a deductible keep last year's figures and get a "needs review" flag
-        // until the biller approves the new year's funds on the roll-over list.
+        // Funds reset each calendar year. rollBenefit advances the plan year to the
+        // current year for everyone (so billing isn't blocked); clients with NO
+        // deductible roll silently, while clients WITH a deductible also get a
+        // "needs review" flag so the biller confirms the funds on the roll-over list.
         const roll = rollBenefit(client.profile.benefit!, hasActiveDeductible(client.profile), caymanYearMonth().year)!;
         const { amount, year } = roll;
         const used = benefitUsed(sessions, year);

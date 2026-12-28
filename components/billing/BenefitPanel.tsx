@@ -67,7 +67,7 @@ export default function BenefitPanel({ clientId, benefit, today, canEdit }: {
 
       {benefit?.needsReview && !edit && (
         <p className="ded-hint" style={{ background: "#fff6e9", color: "#8a5a00", borderRadius: 8, padding: "6px 10px", fontWeight: 600 }}>
-          ⚠ Still set for {benefit.storedYear ?? benefit.year}. This client has a deductible, so their {thisYear} funds need review{canEdit ? " — use Change to confirm the amount for the new year." : "."}
+          ⚠ Rolled over to {benefit.year}. This client has a deductible, so the funds still need a check{canEdit ? ". Use Change to confirm or adjust the amount, or approve it on the roll-over list." : "."}
         </p>
       )}
       {benefit?.autoRolled && !edit && (

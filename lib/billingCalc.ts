@@ -553,20 +553,22 @@ export function benefitRemaining(amount: number, sessions: BillingSession[], yea
 /** Insurance funds reset every calendar year, so a benefit whose stored plan year
  *  is behind the current year needs to move forward. How that happens depends on
  *  whether the client has a deductible:
- *   - NO deductible -> AUTO-ROLL. Carry the same funds pool into the current year.
- *     "Used" recomputes against the new year (0 until a visit is dated there), so
+ *  Either way the funds ROLL FORWARD to the current year so billing isn't blocked;
+ *  the difference is whether a human has to check them:
+ *   - NO deductible -> roll silently. Carry the same pool into the current year;
+ *     "used" recomputes against the new year (0 until a visit is dated there), so
  *     the pool is simply full again. No human action needed.
- *   - A deductible IS set -> DO NOT auto-roll. The deductible affects what the
- *     insurer actually pays, so the biller must review and approve/adjust the new
- *     year's funds. We keep the stored (old) year and flag needsReview so the
- *     client surfaces on the biller's roll-over list.
+ *   - A deductible IS set -> roll the same way, BUT flag needsReview so the client
+ *     surfaces on the biller's roll-over list for a check. The deductible affects
+ *     what the insurer actually pays, so the biller confirms (or adjusts) the new
+ *     year's funds. Approving persists the roll and drops them off the list.
  *  Returns null when no benefit pool is set on the client. */
 export interface BenefitRollState {
   amount: number;       // the funds pool to measure against
-  year: number;         // the plan year actually in force (advanced when auto-rolled)
+  year: number;         // the plan year actually in force (advanced when rolled)
   storedYear: number;   // the plan year on the stored record
-  autoRolled: boolean;  // advanced to the current year automatically (no deductible)
-  needsReview: boolean; // stored year is stale AND a deductible is set -> biller approval
+  autoRolled: boolean;  // rolled to the current year with no review needed (no deductible)
+  needsReview: boolean; // rolled, but a deductible is set -> biller must confirm the funds
 }
 export function rollBenefit(
   benefit: { amount: number; year: number } | null | undefined,
@@ -577,6 +579,7 @@ export function rollBenefit(
   const storedYear = benefit.year;
   const stale = storedYear < currentYear;
   if (!stale) return { amount: benefit.amount, year: storedYear, storedYear, autoRolled: false, needsReview: false };
-  if (!hasDeductible) return { amount: benefit.amount, year: currentYear, storedYear, autoRolled: true, needsReview: false };
-  return { amount: benefit.amount, year: storedYear, storedYear, autoRolled: false, needsReview: true };
+  // Stale: roll the pool into the current year in both cases; a deductible only
+  // changes whether the biller must still check it.
+  return { amount: benefit.amount, year: currentYear, storedYear, autoRolled: !hasDeductible, needsReview: hasDeductible };
 }

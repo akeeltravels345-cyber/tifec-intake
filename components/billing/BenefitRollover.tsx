@@ -51,9 +51,9 @@ export default function BenefitRollover({ rows, year }: { rows: RollRow[]; year:
     <div className="su-wrap">
       <h1 className="su-h1">Insurance funds to roll over</h1>
       <p className="su-sub">
-        A new plan year started, so insurance funds reset. Clients with no deductible were rolled over
-        automatically. These clients have a deductible, so their {year} funds need your review before any
-        new charge draws them down. Approve to carry the same amount into {year}, or set a new amount.
+        A new plan year started, so insurance funds reset. Everyone&apos;s funds rolled over to {year}
+        automatically. These clients have a deductible, so their {year} funds still need a check before you
+        rely on them. Approve to confirm the amount carried over, or set a new one.
       </p>
 
       {done && (
