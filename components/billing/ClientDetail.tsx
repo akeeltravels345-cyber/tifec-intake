@@ -1020,7 +1020,7 @@ export default function ClientDetail({
                 )}
                 {acInsurer && !profile.insurance?.memberId && (
                   <div className="cd-refwarn" style={{ background: "#fff6e5", color: "#8a5a00" }}>
-                    <div>No <b>Member ID</b> on file for {first}. Add it so the claim is complete — you can still save this charge without it.</div>
+                    <div>No <b>Member ID</b> on file for {first}. Please add for billing purposes. (You can still save without it).</div>
                     {canEdit && (
                       <div style={{ display: "flex", gap: 6, marginTop: 6, alignItems: "center", flexWrap: "wrap" }}>
                         <input className="ls-in" placeholder="Member / ID no." value={acMemberId} onChange={(e) => setAcMemberId(e.target.value)} style={{ maxWidth: 220 }} />
