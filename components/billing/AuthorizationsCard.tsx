@@ -37,7 +37,8 @@ export default function AuthorizationsCard({ clientId, initial }: { clientId: st
                 <div style={{ fontSize: 12, color: "var(--muted)" }}>{r.status} · started {fmt(r.createdAt)}</div>
               </div>
               <a href={`/billing/clients/${clientId}/authorizations/${r.id}`} style={{ fontSize: 13, fontWeight: 600, color: "var(--teal-deep, #27787c)" }}>Open / edit</a>
-              <a href={`/api/billing/clients/${clientId}/authorizations/${r.id}/pdf`} target="_blank" rel="noopener noreferrer" style={{ fontSize: 13, fontWeight: 600, color: "var(--teal-deep, #27787c)" }}>Print</a>
+              <a href={`/api/billing/clients/${clientId}/authorizations/${r.id}/pdf`} target="_blank" rel="noopener noreferrer" style={{ fontSize: 13, fontWeight: 600, color: "var(--teal-deep, #27787c)" }}>Referral PDF</a>
+              <a href={`/api/billing/clients/${clientId}/authorizations/${r.id}/roi-pdf`} target="_blank" rel="noopener noreferrer" style={{ fontSize: 13, fontWeight: 600, color: "var(--teal-deep, #27787c)" }}>ROI PDF</a>
             </div>
           ))}
         </div>

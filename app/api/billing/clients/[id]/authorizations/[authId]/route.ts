@@ -3,6 +3,7 @@ import { getBillingUser, isBiller, isOwner } from "@/lib/billingRole";
 import { getClient, clinicianSeesClient } from "@/lib/clients";
 import { getAuthorization, updateAuthorization, deleteAuthorization, AUTHORIZATIONS_ENABLED, type AuthStatus } from "@/lib/authorizations";
 import type { ReferralData } from "@/lib/authorizations/referralPdf";
+import type { ROIData } from "@/lib/authorizations/roiPdf";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -25,9 +26,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const { id, authId } = await params;
   const g = await gate(id, authId);
   if (g.error) return g.error;
-  let body: { referral?: ReferralData; status?: AuthStatus };
+  let body: { referral?: ReferralData; roi?: ROIData; status?: AuthStatus };
   try { body = await req.json(); } catch { return NextResponse.json({ error: "Bad request." }, { status: 400 }); }
-  const updated = await updateAuthorization(authId, { referral: body.referral, status: body.status });
+  const updated = await updateAuthorization(authId, { referral: body.referral, roi: body.roi, status: body.status });
   return NextResponse.json({ ok: true, updatedAt: updated?.updatedAt });
 }
 

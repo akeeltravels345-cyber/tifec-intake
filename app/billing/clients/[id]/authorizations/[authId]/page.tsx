@@ -27,10 +27,10 @@ export default async function AuthorizationEditPage({ params }: { params: Promis
       <div style={{ margin: "10px 0 6px" }}>
         <h1 style={{ margin: 0, fontSize: 22, fontWeight: 700 }}>CINICO referral — {client.first} {client.last}</h1>
         <p style={{ margin: "4px 0 0", fontSize: 13.5, color: "var(--muted)", maxWidth: 680 }}>
-          Prefilled from the client record. Change or add anything below, then print. The printed PDF is an exact copy of the HSA form with your data on it. It goes out unsigned for a hand signature.
+          Prefilled from the client record. Change or add anything below, then print. The HSA referral prints as an exact copy of the government form; the Release of Information prints on TIFEC letterhead. Both go out unsigned for a hand signature.
         </p>
       </div>
-      <AuthorizationEditor clientId={id} authId={authId} initial={auth.referral} updatedAt={auth.updatedAt} />
+      <AuthorizationEditor clientId={id} authId={authId} initialReferral={auth.referral} initialRoi={auth.roi ?? {}} updatedAt={auth.updatedAt} />
     </div>
   );
 }

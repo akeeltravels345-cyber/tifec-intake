@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getBillingUser, isBiller, isOwner } from "@/lib/billingRole";
 import { getClient, clinicianSeesClient } from "@/lib/clients";
 import { getClinician } from "@/lib/clinicians";
-import { listAuthorizations, createAuthorization, buildReferralPrefill, AUTHORIZATIONS_ENABLED } from "@/lib/authorizations";
+import { listAuthorizations, createAuthorization, buildReferralPrefill, buildRoiPrefill, AUTHORIZATIONS_ENABLED } from "@/lib/authorizations";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -32,6 +32,7 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
   if (g.error) return g.error;
   const clinicianName = getClinician(g.user.clinician.id)?.name ?? g.user.clinician.name ?? g.user.clinician.id;
   const referral = buildReferralPrefill(g.client, clinicianName);
-  const auth = await createAuthorization(id, referral, g.user.clinician.id);
+  const roi = buildRoiPrefill(g.client, clinicianName);
+  const auth = await createAuthorization(id, referral, roi, g.user.clinician.id);
   return NextResponse.json({ id: auth.id });
 }

@@ -24,6 +24,7 @@ import { encrypt, decrypt, randomId } from "./crypto";
 import { caymanToday } from "./caymanTime";
 import type { Client } from "./clients";
 import type { ReferralData } from "./authorizations/referralPdf";
+import type { ROIData } from "./authorizations/roiPdf";
 
 // WORK IN PROGRESS — OFF everywhere until we're ready to ship. Unlike the other
 // beta flags (which default on), this one defaults OFF: set AUTHORIZATIONS_ENABLED=1
@@ -41,6 +42,7 @@ export interface Authorization {
   clientId: string;
   status: AuthStatus;
   referral: ReferralData;
+  roi: ROIData;        // Release of Information (sibling field set)
   createdBy: string;   // clinician id who started it
   createdAt: string;   // ISO
   updatedAt: string;   // ISO
@@ -79,12 +81,12 @@ async function ensureTable() {
 }
 
 // The encrypted blob is everything except the columns we query/sort by.
-interface AuthBlob { referral: ReferralData }
+interface AuthBlob { referral: ReferralData; roi?: ROIData }
 function rowToAuth(r: Record<string, unknown>): Authorization {
   const blob = JSON.parse(decrypt(String(r.data_enc))) as AuthBlob;
   return {
     id: String(r.id), clientId: String(r.client_id), status: String(r.status) as AuthStatus,
-    referral: blob.referral, createdBy: r.created_by ? String(r.created_by) : "",
+    referral: blob.referral, roi: blob.roi ?? {}, createdBy: r.created_by ? String(r.created_by) : "",
     createdAt: new Date(String(r.created_at)).toISOString(), updatedAt: new Date(String(r.updated_at)).toISOString(),
   };
 }
@@ -110,13 +112,13 @@ export async function getAuthorization(id: string): Promise<Authorization | null
   return readJson<Authorization[]>(FILE, []).find((a) => a.id === id) ?? null;
 }
 
-export async function createAuthorization(clientId: string, referral: ReferralData, by: string): Promise<Authorization> {
+export async function createAuthorization(clientId: string, referral: ReferralData, roi: ROIData, by: string): Promise<Authorization> {
   const now = new Date().toISOString();
-  const auth: Authorization = { id: randomId(), clientId, status: "draft", referral, createdBy: by, createdAt: now, updatedAt: now };
+  const auth: Authorization = { id: randomId(), clientId, status: "draft", referral, roi, createdBy: by, createdAt: now, updatedAt: now };
   if (usePostgres) {
     await ensureTable();
     const sql = await pg();
-    const enc = encrypt(JSON.stringify({ referral } satisfies AuthBlob));
+    const enc = encrypt(JSON.stringify({ referral, roi } satisfies AuthBlob));
     await sql`INSERT INTO billing_authorizations (id, client_id, status, data_enc, created_by, created_at, updated_at)
       VALUES (${auth.id}, ${clientId}, ${auth.status}, ${enc}, ${by}, ${now}, ${now})`;
   } else {
@@ -129,19 +131,20 @@ export async function createAuthorization(clientId: string, referral: ReferralDa
 
 /** Save edited field values and/or move the status. Patient edits always win —
  *  the PDF is generated from what's stored here, not from the prefill. */
-export async function updateAuthorization(id: string, patch: { referral?: ReferralData; status?: AuthStatus }): Promise<Authorization | null> {
+export async function updateAuthorization(id: string, patch: { referral?: ReferralData; roi?: ROIData; status?: AuthStatus }): Promise<Authorization | null> {
   const current = await getAuthorization(id);
   if (!current) return null;
   const next: Authorization = {
     ...current,
     referral: patch.referral ?? current.referral,
+    roi: patch.roi ?? current.roi,
     status: patch.status ?? current.status,
     updatedAt: new Date().toISOString(),
   };
   if (usePostgres) {
     await ensureTable();
     const sql = await pg();
-    const enc = encrypt(JSON.stringify({ referral: next.referral } satisfies AuthBlob));
+    const enc = encrypt(JSON.stringify({ referral: next.referral, roi: next.roi } satisfies AuthBlob));
     await sql`UPDATE billing_authorizations SET status = ${next.status}, data_enc = ${enc}, updated_at = ${next.updatedAt} WHERE id = ${id}`;
   } else {
     const all = readJson<Authorization[]>(FILE, []);
@@ -202,5 +205,21 @@ export function buildReferralPrefill(client: Client, clinicianName = ""): Referr
     signerName: clinicianName, // treating clinician, printed under the label
     dateOfReferral: dayFirst(caymanToday()),
     financialStatus: "hsa",
+  };
+}
+
+/** Build the ROI from what we already hold: client identity only. The release
+ *  direction, recipient, items, purpose and signatures are left for the clinician
+ *  and client to complete; signature lines print blank for a hand signature. */
+export function buildRoiPrefill(client: Client, _clinicianName = ""): ROIData {
+  const p = client.profile;
+  const full = `${client.first} ${client.last}`.trim();
+  return {
+    clientName: `${client.last}, ${client.first}`.replace(/^,\s*|,\s*$/g, "").trim(),
+    authorizingName: full,
+    direction: null,
+    signPrintedName: full,
+    signDob: dayFirst(p.dob),
+    signPhone: p.phone ?? "",
   };
 }
