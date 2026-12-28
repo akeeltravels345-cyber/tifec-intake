@@ -1,0 +1,34 @@
+import { NextResponse } from "next/server";
+import { getBillingUser, isBiller, isOwner } from "@/lib/billingRole";
+import { getClient, clinicianSeesClient } from "@/lib/clients";
+import { listAuthorizations, createAuthorization, buildReferralPrefill } from "@/lib/authorizations";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+async function gate(id: string) {
+  const user = await getBillingUser();
+  if (!user) return { error: NextResponse.json({ error: "Not signed in." }, { status: 401 }) };
+  const client = await getClient(id);
+  if (!client) return { error: NextResponse.json({ error: "Client not found." }, { status: 404 }) };
+  const seesAll = isBiller(user.role) || isOwner(user.role);
+  if (!seesAll && !(await clinicianSeesClient(id, user.clinician.id))) return { error: NextResponse.json({ error: "Not allowed." }, { status: 403 }) };
+  return { user, client };
+}
+
+export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const g = await gate(id);
+  if (g.error) return g.error;
+  return NextResponse.json({ authorizations: await listAuthorizations(id) });
+}
+
+// Start a new authorization: prefilled from the client record, saved as a draft.
+export async function POST(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const g = await gate(id);
+  if (g.error) return g.error;
+  const referral = buildReferralPrefill(g.client);
+  const auth = await createAuthorization(id, referral, g.user.clinician.id);
+  return NextResponse.json({ id: auth.id });
+}
