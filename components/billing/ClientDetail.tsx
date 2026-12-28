@@ -800,7 +800,10 @@ export default function ClientDetail({
             referralDaysLeft={profile.referral?.endDate ? referralStatus(profile.referral.endDate, today).daysLeft : null}
             benefit={benefit}
             deductible={profile.deductible && (profile.deductible.amount || 0) > 0 ? deductibleSummary(profile) : null}
-            visits={activity.filter((a) => !!a.insurerId)}
+            visits={(profile.deductibleApplied ?? []).map((e) => {
+              const a = e.sessionId ? activity.find((x) => x.id === e.sessionId) : undefined;
+              return { id: e.id, date: a?.date ?? e.date, codeLabel: a?.codeLabel || e.note || "Manual adjustment", charge: a?.total ?? e.amount, toDeductible: e.amount, note: e.note };
+            })}
           />
         </div>
         <div className="su-card" style={{ padding: 16 }}>
