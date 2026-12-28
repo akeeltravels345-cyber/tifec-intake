@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getClinician } from "@/lib/clinicians";
-import { buildSections, fieldVisible, templateLabel } from "@/lib/forms";
+import { buildSections, fieldVisible, templateLabel, OTHER_INSURER } from "@/lib/forms";
 import { encrypt, secureToken, randomId } from "@/lib/crypto";
 import { insertSubmission } from "@/lib/db";
 import { addClients, linkPartners, type ClientInput } from "@/lib/clients";
@@ -38,10 +38,16 @@ function parseInsurance(a: Record<string, string>, insurers: { id: string; name:
     const hdob = (a.policy_holder_dob || "").trim();
     if (hdob) insurance.insuredDob = hdob;
   }
-  // Fuzzy-match the typed company to a real practice insurer (same matcher the
-  // billing import uses). No match -> insurerId stays null; the member ID is still
-  // saved and the typed name stays on the submission for staff to reconcile.
-  const insurerId = matchInsurer((a.insurance_company || "").trim() || null, insurers)?.id ?? null;
+  // Insurer may come from the dropdown (an exact practice-insurer name) or, when
+  // the client picked "Other", from the free-text fallback. Match it to a real
+  // practice insurer (same matcher the billing import uses). No match -> insurerId
+  // stays null; the member ID is still saved and the typed name stays on the
+  // submission for staff to reconcile.
+  const company =
+    (a.insurance_company || "").trim() === OTHER_INSURER
+      ? (a.insurance_company_other || "").trim()
+      : (a.insurance_company || "").trim();
+  const insurerId = matchInsurer(company || null, insurers)?.id ?? null;
   return { insurerId, insurance: Object.keys(insurance).length ? insurance : undefined };
 }
 
