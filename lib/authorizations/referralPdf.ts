@@ -59,10 +59,15 @@ const FIELD = {
   serviceRequired: { x: 123, y: 390, max: 72 },
   referringPhysician: { x: 40, y: 531, max: 44 },
   dateOfReferral: { x: 438, y: 531, max: 16 },
-  // The treating clinician's name, printed just UNDER the "Referring Physician"
-  // label, so they sign the blank line above their own printed name.
-  signerName: { x: 36, y: 558.5, max: 46 },
+  // Treating clinician's name, printed UNDER a signature line drawn in the middle
+  // column (the "Referring Physician" line on the left stays blank). The clinician
+  // signs the line above their own printed name.
+  signerName: { x: 258, y: 545, max: 40 },
 } as const;
+
+// A signature line drawn in the middle column for the clinician to sign on,
+// matching the baseline of the Date of Referral line. x0->x1 at yTop.
+const SIG_LINE = { x0: 255, x1: 388, y: 532 };
 
 export type Urgency = "stat" | "urgent" | "semi" | "asap" | null;
 export type Ambulating = "wheelchair" | "nurse" | "unassisted" | null;
@@ -155,6 +160,8 @@ export async function referralPdf(d: ReferralData): Promise<Uint8Array> {
   tick(d.referredFor === "outpatient", CHECK.refOutpatient);
 
   text(d.referringPhysician, FIELD.referringPhysician);
+  // Signature line for the clinician in the middle column, with their name under.
+  page.drawLine({ start: { x: SIG_LINE.x0, y: PAGE_H - SIG_LINE.y }, end: { x: SIG_LINE.x1, y: PAGE_H - SIG_LINE.y }, thickness: 0.7, color: BLACK });
   text(d.signerName, FIELD.signerName, 8.5);
   text(d.dateOfReferral, FIELD.dateOfReferral);
 
