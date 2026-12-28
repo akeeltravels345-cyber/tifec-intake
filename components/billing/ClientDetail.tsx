@@ -8,6 +8,7 @@ import type { ClientProfile } from "@/lib/clients";
 import { deductibleSummary } from "@/lib/deductible";
 import Icd10Section from "./Icd10Section";
 import DeductiblePanel from "./DeductiblePanel";
+import InsuranceOverview from "./InsuranceOverview";
 import BenefitPanel, { type BenefitSummary } from "./BenefitPanel";
 import type { LinkedIntake } from "@/lib/intakeLink";
 import { referralStatus, chargeAfterReferral, addMonths, REFERRAL_MONTH_OPTIONS } from "@/lib/referral";
@@ -788,7 +789,20 @@ export default function ClientDetail({
       {/* ---- Insurance (funds cap + deductible) ---- */}
       <div className="su-sec">
         <div className="su-sechead"><h2 className="su-sech">Insurance</h2>
-          <span className="su-hint">The plan&apos;s total funds and any deductible, if it has them. Both count down as insured visits are billed.</span></div>
+          <span className="su-hint">The full insurance picture at a glance: plan, funds, deductible and every insured visit. Edit the funds and deductible below.</span></div>
+        <div className="su-card" style={{ padding: 16, marginBottom: 12 }}>
+          <InsuranceOverview
+            insurerName={insurers.find((i) => i.id === insurerId)?.name ?? null}
+            memberId={profile.insurance?.memberId}
+            dobOnFile={!!profile.dob}
+            sexOnFile={!!profile.sex}
+            referralEnd={profile.referral?.endDate}
+            referralDaysLeft={profile.referral?.endDate ? referralStatus(profile.referral.endDate, today).daysLeft : null}
+            benefit={benefit}
+            deductible={profile.deductible && (profile.deductible.amount || 0) > 0 ? deductibleSummary(profile) : null}
+            visits={activity.filter((a) => !!a.insurerId)}
+          />
+        </div>
         <div className="su-card" style={{ padding: 16 }}>
           <BenefitPanel
             clientId={id}
