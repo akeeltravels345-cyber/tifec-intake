@@ -34,6 +34,11 @@ import type { BillingSession } from "./billing";
 // editor page, API routes) checks this so nothing is reachable while it's off.
 export const AUTHORIZATIONS_ENABLED = process.env.AUTHORIZATIONS_ENABLED === "1";
 
+// The email-to-HSA packet is a second, independent gate: even once the feature is
+// armed, the forms stay download/print only until this is set. Hidden for now
+// until Akeel is ready to send to HSA; set AUTH_HSA_EMAIL_ENABLED=1 to turn it on.
+export const AUTH_HSA_EMAIL_ENABLED = process.env.AUTH_HSA_EMAIL_ENABLED === "1";
+
 export type AuthStatus = "draft" | "generated" | "submitted" | "approved";
 
 /** One CINICO authorization packet for a client. `referral` holds the editable

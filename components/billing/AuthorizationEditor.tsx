@@ -13,6 +13,7 @@ type Props = {
   initialRoi: ROIData;
   initialAuthForm: AuthFormData;
   updatedAt: string;
+  emailEnabled?: boolean;
 };
 
 const LBL: React.CSSProperties = { display: "block", fontSize: 12, fontWeight: 600, color: "var(--muted)", margin: "0 0 3px" };
@@ -20,7 +21,7 @@ const INP: React.CSSProperties = { width: "100%", padding: "7px 9px", border: "1
 const grid: React.CSSProperties = { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, marginBottom: 18 };
 const chk: React.CSSProperties = { fontSize: 13, display: "flex", gap: 7, alignItems: "center" };
 
-export default function AuthorizationEditor({ clientId, authId, initialReferral, initialRoi, initialAuthForm, updatedAt }: Props) {
+export default function AuthorizationEditor({ clientId, authId, initialReferral, initialRoi, initialAuthForm, updatedAt, emailEnabled = false }: Props) {
   const [tab, setTab] = useState<"referral" | "roi" | "auth">("referral");
   const [d, setD] = useState<ReferralData>(initialReferral);
   const [r, setR] = useState<ROIData>(initialRoi);
@@ -319,9 +320,11 @@ export default function AuthorizationEditor({ clientId, authId, initialReferral,
         <button onClick={() => saveAndPrint(tab === "referral" ? "pdf" : tab === "roi" ? "roi-pdf" : "authform-pdf")} disabled={saving} style={{ font: "600 14px 'Open Sans'", padding: "9px 16px", borderRadius: 8, border: "1px solid var(--teal, #319a9f)", background: "var(--teal, #319a9f)", color: "#fff", cursor: "pointer" }}>
           Save &amp; print {tab === "referral" ? "referral" : tab === "roi" ? "ROI" : "authorization"}
         </button>
-        <button onClick={openSend} disabled={saving || sending} style={{ font: "600 14px 'Open Sans'", padding: "9px 16px", borderRadius: 8, border: "1px solid var(--teal-deep, #27787c)", background: "var(--card)", color: "var(--teal-deep, #27787c)", cursor: "pointer" }}>
-          Email all 3 to HSA…
-        </button>
+        {emailEnabled && (
+          <button onClick={openSend} disabled={saving || sending} style={{ font: "600 14px 'Open Sans'", padding: "9px 16px", borderRadius: 8, border: "1px solid var(--teal-deep, #27787c)", background: "var(--card)", color: "var(--teal-deep, #27787c)", cursor: "pointer" }}>
+            Email all 3 to HSA…
+          </button>
+        )}
         <span style={{ fontSize: 12, color: "var(--muted)", marginLeft: "auto" }}>
           {dirty ? "Unsaved changes" : savedAt ? `Saved ${new Date(savedAt).toLocaleString()}` : ""}
         </span>

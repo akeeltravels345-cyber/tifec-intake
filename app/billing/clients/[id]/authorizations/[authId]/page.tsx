@@ -2,7 +2,7 @@ import Link from "next/link";
 import { redirect, notFound } from "next/navigation";
 import { getBillingUser, isBiller, isOwner } from "@/lib/billingRole";
 import { getClient, clinicianSeesClient } from "@/lib/clients";
-import { getAuthorization, AUTHORIZATIONS_ENABLED } from "@/lib/authorizations";
+import { getAuthorization, AUTHORIZATIONS_ENABLED, AUTH_HSA_EMAIL_ENABLED } from "@/lib/authorizations";
 import AuthorizationEditor from "@/components/billing/AuthorizationEditor";
 
 export const dynamic = "force-dynamic";
@@ -30,7 +30,7 @@ export default async function AuthorizationEditPage({ params }: { params: Promis
           Prefilled from the client record. Change or add anything below, then print. The HSA referral prints as an exact copy of the government form; the Release of Information prints on TIFEC letterhead. Both go out unsigned for a hand signature.
         </p>
       </div>
-      <AuthorizationEditor clientId={id} authId={authId} initialReferral={auth.referral} initialRoi={auth.roi ?? {}} initialAuthForm={auth.authForm ?? { checks: {}, fields: {} }} updatedAt={auth.updatedAt} />
+      <AuthorizationEditor clientId={id} authId={authId} initialReferral={auth.referral} initialRoi={auth.roi ?? {}} initialAuthForm={auth.authForm ?? { checks: {}, fields: {} }} updatedAt={auth.updatedAt} emailEnabled={AUTH_HSA_EMAIL_ENABLED} />
     </div>
   );
 }
