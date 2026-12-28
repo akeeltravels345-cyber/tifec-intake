@@ -1,15 +1,15 @@
 import Link from "next/link";
 import { randomUUID } from "crypto";
-import { caymanToday } from "@/lib/caymanTime";
+import { caymanToday, caymanYearMonth } from "@/lib/caymanTime";
 import { redirect, notFound } from "next/navigation";
 import { getBillingUser, isBiller, isOwner } from "@/lib/billingRole";
 import { logAccess, listClientChanges } from "@/lib/db";
 import { listInsurers, listCptCodes, listSessions, codeSummary } from "@/lib/billing";
-import { getClient, clinicianSeesClient, markClientSeen } from "@/lib/clients";
+import { getClient, clinicianSeesClient, markClientSeen, hasActiveDeductible } from "@/lib/clients";
 import { getClinician } from "@/lib/clinicians";
 import { listExternalClinicians } from "@/lib/billing";
 import { findIntakeForClient } from "@/lib/intakeLink";
-import { selfPayOutstanding, benefitUsed } from "@/lib/billingCalc";
+import { selfPayOutstanding, benefitUsed, rollBenefit } from "@/lib/billingCalc";
 import { listNotesForClient, NOTES_ENABLED } from "@/lib/sessionNotes";
 import ClientDetail, { type Activity } from "@/components/billing/ClientDetail";
 import SessionNotes from "@/components/billing/SessionNotes";
@@ -92,7 +92,12 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
   // have the sessions) and shown on the record so clinicians see what's left.
   const benefit = client.profile.benefit
     ? (() => {
-        const { amount, year } = client.profile.benefit!;
+        // Funds reset each calendar year. rollBenefit auto-advances the plan year
+        // for clients with NO deductible (the pool is simply full again); clients
+        // WITH a deductible keep last year's figures and get a "needs review" flag
+        // until the biller approves the new year's funds on the roll-over list.
+        const roll = rollBenefit(client.profile.benefit!, hasActiveDeductible(client.profile), caymanYearMonth().year)!;
+        const { amount, year } = roll;
         const used = benefitUsed(sessions, year);
         const ins = insurers.find((i) => i.id === client.insurerId);
         return {
@@ -104,6 +109,9 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
           insurerName: ins?.name,
           copayPct: ins?.copayType === "percentage" ? ins.copayRate : undefined,
           capped: !!ins?.benefitRunOut,
+          autoRolled: roll.autoRolled,
+          needsReview: roll.needsReview,
+          storedYear: roll.storedYear,
         };
       })()
     : null;

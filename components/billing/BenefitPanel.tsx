@@ -10,6 +10,9 @@ export interface BenefitSummary {
   insurerName?: string;
   copayPct?: number;   // the client's co-pay % while funds remain (percentage plans)
   capped?: boolean;    // the payer has a benefit-cap rule configured
+  autoRolled?: boolean;  // funds auto-advanced to the current plan year (no deductible)
+  needsReview?: boolean; // funds are stale and need the biller to approve the roll-over
+  storedYear?: number;   // the plan year still on the stored record (when needsReview)
 }
 const money = (n: number) => `$${(n || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -61,6 +64,15 @@ export default function BenefitPanel({ clientId, benefit, today, canEdit }: {
           </button>
         )}
       </div>
+
+      {benefit?.needsReview && !edit && (
+        <p className="ded-hint" style={{ background: "#fff6e9", color: "#8a5a00", borderRadius: 8, padding: "6px 10px", fontWeight: 600 }}>
+          ⚠ Still set for {benefit.storedYear ?? benefit.year}. This client has a deductible, so their {thisYear} funds need review{canEdit ? " — use Change to confirm the amount for the new year." : "."}
+        </p>
+      )}
+      {benefit?.autoRolled && !edit && (
+        <p className="ded-hint">Funds rolled over automatically to {benefit.year} (no deductible on file).</p>
+      )}
 
       {edit && (
         <div className="ded-editrow">

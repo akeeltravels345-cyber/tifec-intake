@@ -549,3 +549,34 @@ export function suggestCopay(insurer: InsurerRule | null | undefined, totalCost:
 export function benefitRemaining(amount: number, sessions: BillingSession[], year: number): number {
   return round2(Math.max(0, amount - benefitUsed(sessions, year)));
 }
+
+/** Insurance funds reset every calendar year, so a benefit whose stored plan year
+ *  is behind the current year needs to move forward. How that happens depends on
+ *  whether the client has a deductible:
+ *   - NO deductible -> AUTO-ROLL. Carry the same funds pool into the current year.
+ *     "Used" recomputes against the new year (0 until a visit is dated there), so
+ *     the pool is simply full again. No human action needed.
+ *   - A deductible IS set -> DO NOT auto-roll. The deductible affects what the
+ *     insurer actually pays, so the biller must review and approve/adjust the new
+ *     year's funds. We keep the stored (old) year and flag needsReview so the
+ *     client surfaces on the biller's roll-over list.
+ *  Returns null when no benefit pool is set on the client. */
+export interface BenefitRollState {
+  amount: number;       // the funds pool to measure against
+  year: number;         // the plan year actually in force (advanced when auto-rolled)
+  storedYear: number;   // the plan year on the stored record
+  autoRolled: boolean;  // advanced to the current year automatically (no deductible)
+  needsReview: boolean; // stored year is stale AND a deductible is set -> biller approval
+}
+export function rollBenefit(
+  benefit: { amount: number; year: number } | null | undefined,
+  hasDeductible: boolean,
+  currentYear: number,
+): BenefitRollState | null {
+  if (!benefit) return null;
+  const storedYear = benefit.year;
+  const stale = storedYear < currentYear;
+  if (!stale) return { amount: benefit.amount, year: storedYear, storedYear, autoRolled: false, needsReview: false };
+  if (!hasDeductible) return { amount: benefit.amount, year: currentYear, storedYear, autoRolled: true, needsReview: false };
+  return { amount: benefit.amount, year: storedYear, storedYear, autoRolled: false, needsReview: true };
+}

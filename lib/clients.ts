@@ -111,6 +111,13 @@ export interface ClientBenefit {
   year: number;   // the plan year it applies to
 }
 
+/** True when a client has a real deductible on file (answered "Yes", amount > 0).
+ *  Drives the benefit year roll-over: clients with a deductible don't auto-roll;
+ *  the biller reviews their new-year funds instead. */
+export function hasActiveDeductible(profile: { deductible?: ClientDeductible } | null | undefined): boolean {
+  return !!profile?.deductible && (profile.deductible.amount || 0) > 0;
+}
+
 /** One date of service drawn down against the deductible: the patient paid this
  *  much out of pocket (because the deductible wasn't met), so it comes off the
  *  balance. The last one is capped at whatever is left of the deductible. */
