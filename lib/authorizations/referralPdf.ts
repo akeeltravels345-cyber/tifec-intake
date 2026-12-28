@@ -58,16 +58,18 @@ const FIELD = {
   reasonOverseas: { x: 165, y: 362, max: 68 },
   serviceRequired: { x: 123, y: 390, max: 72 },
   referringPhysician: { x: 40, y: 531, max: 44 },
-  dateOfReferral: { x: 438, y: 531, max: 16 },
-  // Treating clinician's name, printed UNDER a signature line drawn in the middle
-  // column (the "Referring Physician" line on the left stays blank). The clinician
-  // signs the line above their own printed name.
-  signerName: { x: 258, y: 545, max: 40 },
 } as const;
 
-// A signature line drawn in the middle column for the clinician to sign on,
-// matching the baseline of the Date of Referral line. x0->x1 at yTop.
-const SIG_LINE = { x0: 255, x1: 388, y: 532 };
+// The form's two pre-printed rules sit at yTop 533.1: Referring Physician
+// x36->180 (left) and Date of Referral x345->504 (right). We add a clinician
+// signature line in the GAP between them, centred, on the same baseline, so all
+// three rules line up. Name is printed centred under the middle line; the date
+// is printed centred on the right rule. (Left rule stays blank for a hand sig.)
+const SIG_LINE = { x0: 205, x1: 320, y: 533.1 }; // centre 262.5, in the 180->345 gap
+const SIG_CX = (SIG_LINE.x0 + SIG_LINE.x1) / 2;  // clinician name centres here
+const DATE_CX = (345.1 + 504.1) / 2;             // 424.6 — centre of the right rule
+const SIG_NAME_Y = 545;                          // name baseline, just under the line
+const DATE_Y = 531;                              // date baseline, just above the rule
 
 export type Urgency = "stat" | "urgent" | "semi" | "asap" | null;
 export type Ambulating = "wheelchair" | "nurse" | "unassisted" | null;
@@ -126,6 +128,14 @@ export async function referralPdf(d: ReferralData): Promise<Uint8Array> {
     if (!on) return;
     page.drawText("X", { x: c.x, y: PAGE_H - c.y, size: 11, font, color: BLACK });
   };
+  // Draw a value centred horizontally on cx (used for the names/dates that sit on
+  // a printed rule, so they read as centred on the line rather than left-hung).
+  const textCentered = (val: string | undefined, cx: number, yTop: number, size = DATA_SIZE, max = 40) => {
+    if (!val) return;
+    const s = val.length > max ? val.slice(0, max) : val;
+    const w = font.widthOfTextAtSize(s, size);
+    page.drawText(s, { x: cx - w / 2, y: PAGE_H - yTop, size, font, color: BLACK });
+  };
 
   tick(d.local, CHECK.local);
   tick(!d.local, CHECK.overseas);
@@ -160,10 +170,11 @@ export async function referralPdf(d: ReferralData): Promise<Uint8Array> {
   tick(d.referredFor === "outpatient", CHECK.refOutpatient);
 
   text(d.referringPhysician, FIELD.referringPhysician);
-  // Signature line for the clinician in the middle column, with their name under.
+  // Clinician signature line in the middle gap, on the same baseline as the two
+  // printed rules; clinician name centred under it, date centred on the right rule.
   page.drawLine({ start: { x: SIG_LINE.x0, y: PAGE_H - SIG_LINE.y }, end: { x: SIG_LINE.x1, y: PAGE_H - SIG_LINE.y }, thickness: 0.7, color: BLACK });
-  text(d.signerName, FIELD.signerName, 8.5);
-  text(d.dateOfReferral, FIELD.dateOfReferral);
+  textCentered(d.signerName, SIG_CX, SIG_NAME_Y, 8.5);
+  textCentered(d.dateOfReferral, DATE_CX, DATE_Y);
 
   tick(d.financialStatus === "hsa", CHECK.finHsa);
   tick(d.financialStatus === "govt", CHECK.finGovt);
