@@ -7,9 +7,7 @@ import EmojiPicker from "@/components/EmojiPicker";
 import type { ClientProfile } from "@/lib/clients";
 import { deductibleSummary } from "@/lib/deductible";
 import Icd10Section from "./Icd10Section";
-import DeductiblePanel from "./DeductiblePanel";
-import InsuranceOverview from "./InsuranceOverview";
-import BenefitPanel, { type BenefitSummary } from "./BenefitPanel";
+import InsuranceOverview, { type BenefitSummary } from "./InsuranceOverview";
 import type { LinkedIntake } from "@/lib/intakeLink";
 import { referralStatus, chargeAfterReferral, addMonths, REFERRAL_MONTH_OPTIONS } from "@/lib/referral";
 import DobInput from "./DobInput";
@@ -789,9 +787,12 @@ export default function ClientDetail({
       {/* ---- Insurance (funds cap + deductible) ---- */}
       <div className="su-sec">
         <div className="su-sechead"><h2 className="su-sech">Insurance</h2>
-          <span className="su-hint">The full insurance picture at a glance: plan, funds, deductible and every insured visit. Edit the funds and deductible below.</span></div>
+          <span className="su-hint">Plan, funds and deductible in one place. Open it to see the detail or make changes.</span></div>
         <div className="su-card" style={{ padding: 16 }}>
           <InsuranceOverview
+            clientId={id}
+            canEdit={currentUserRole === "owner" || currentUserRole === "biller" || currentUserRole === "admin"}
+            today={today}
             insurerName={insurers.find((i) => i.id === insurerId)?.name ?? null}
             memberId={profile.insurance?.memberId}
             dobOnFile={!!profile.dob}
@@ -799,28 +800,10 @@ export default function ClientDetail({
             referralEnd={profile.referral?.endDate}
             referralDaysLeft={profile.referral?.endDate ? referralStatus(profile.referral.endDate, today).daysLeft : null}
             benefit={benefit}
-            deductible={profile.deductible && (profile.deductible.amount || 0) > 0 ? deductibleSummary(profile) : null}
-            visits={(profile.deductibleApplied ?? []).map((e) => {
-              const a = e.sessionId ? activity.find((x) => x.id === e.sessionId) : undefined;
-              return { id: e.id, date: a?.date ?? e.date, codeLabel: a?.codeLabel || e.note || "Manual adjustment", charge: a?.total ?? e.amount, toDeductible: e.amount, note: e.note };
-            })}
-          />
-          <div className="cd-insdiv" />
-          <BenefitPanel
-            clientId={id}
-            benefit={benefit}
-            today={today}
-            canEdit={currentUserRole === "owner" || currentUserRole === "biller" || currentUserRole === "admin"}
-          />
-          <div className="cd-insdiv" />
-          <DeductiblePanel
-            clientId={id}
             deductible={profile.deductible ?? null}
-            applied={profile.deductibleApplied ?? []}
-            summary={deductibleSummary(profile)}
-            sessions={activity.map((a) => ({ id: a.id, date: a.date, total: a.total }))}
-            today={today}
-            canEdit={currentUserRole === "owner" || currentUserRole === "biller" || currentUserRole === "admin"}
+            deductibleApplied={profile.deductibleApplied ?? []}
+            dedSummary={deductibleSummary(profile)}
+            sessions={activity.map((a) => ({ id: a.id, date: a.date, total: a.total, codeLabel: a.codeLabel }))}
           />
         </div>
       </div>
