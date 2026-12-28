@@ -3,15 +3,15 @@ import { getBillingUser, isBiller, isOwner } from "@/lib/billingRole";
 import { getClient, clinicianSeesClient } from "@/lib/clients";
 import { getClinician } from "@/lib/clinicians";
 import { listInsurers, listSessions } from "@/lib/billing";
-import { listAuthorizations, createAuthorization, buildReferralPrefill, buildRoiPrefill, buildAuthPrefill, deriveAuthSummary, AUTHORIZATIONS_ENABLED } from "@/lib/authorizations";
+import { listAuthorizations, createAuthorization, buildReferralPrefill, buildRoiPrefill, buildAuthPrefill, deriveAuthSummary, canUseAuthorizations } from "@/lib/authorizations";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 async function gate(id: string) {
-  if (!AUTHORIZATIONS_ENABLED) return { error: NextResponse.json({ error: "Not found." }, { status: 404 }) };
   const user = await getBillingUser();
   if (!user) return { error: NextResponse.json({ error: "Not signed in." }, { status: 401 }) };
+  if (!canUseAuthorizations(user.role)) return { error: NextResponse.json({ error: "Not found." }, { status: 404 }) };
   const client = await getClient(id);
   if (!client) return { error: NextResponse.json({ error: "Client not found." }, { status: 404 }) };
   const seesAll = isBiller(user.role) || isOwner(user.role);

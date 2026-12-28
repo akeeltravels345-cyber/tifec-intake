@@ -4,7 +4,7 @@ import { getBillingUser, isBiller, isOwner, billingRoleOf } from "@/lib/billingR
 import { getClient, clinicianSeesClient, updateClient, recordSentEmail, type ClientDocument } from "@/lib/clients";
 import { CLINICIANS } from "@/lib/clinicians";
 import { getPracticeConfig } from "@/lib/billing";
-import { getAuthorization, AUTHORIZATIONS_ENABLED, AUTH_HSA_EMAIL_ENABLED } from "@/lib/authorizations";
+import { getAuthorization, canUseAuthorizations, AUTH_HSA_EMAIL_ENABLED } from "@/lib/authorizations";
 import { referralPdf } from "@/lib/authorizations/referralPdf";
 import { roiPdf } from "@/lib/authorizations/roiPdf";
 import { authFormPdf } from "@/lib/authorizations/authFormPdf";
@@ -57,10 +57,11 @@ async function load(id: string, authId: string) {
 // Preview: recipient, default subject + cover note, and what will be attached.
 // Nothing is generated or sent here.
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string; authId: string }> }) {
-  if (!AUTHORIZATIONS_ENABLED || !AUTH_HSA_EMAIL_ENABLED) return NextResponse.json({ error: "Not found." }, { status: 404 });
+  if (!AUTH_HSA_EMAIL_ENABLED) return NextResponse.json({ error: "Not found." }, { status: 404 });
   const { id, authId } = await params;
   const r = await load(id, authId);
   if ("error" in r) return r.error;
+  if (!canUseAuthorizations(r.user.role)) return NextResponse.json({ error: "Not found." }, { status: 404 });
   return NextResponse.json({
     ok: true,
     to: r.to,
@@ -78,10 +79,11 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 // client's Documents, and record the send on the client record. Side effects
 // happen only on a successful send.
 export async function POST(req: Request, { params }: { params: Promise<{ id: string; authId: string }> }) {
-  if (!AUTHORIZATIONS_ENABLED || !AUTH_HSA_EMAIL_ENABLED) return NextResponse.json({ error: "Not found." }, { status: 404 });
+  if (!AUTH_HSA_EMAIL_ENABLED) return NextResponse.json({ error: "Not found." }, { status: 404 });
   const { id, authId } = await params;
   const r = await load(id, authId);
   if ("error" in r) return r.error;
+  if (!canUseAuthorizations(r.user.role)) return NextResponse.json({ error: "Not found." }, { status: 404 });
   const { user, client, auth, prov, to, replyToEmail, replyToName, patientName, memberId, subject: defSubject, practiceName } = r;
 
   if (!to) return NextResponse.json({ error: "No HSA email is set. Add one in Setup first." }, { status: 400 });

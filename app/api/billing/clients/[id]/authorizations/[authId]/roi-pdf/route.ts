@@ -1,6 +1,6 @@
 import { getBillingUser, isBiller, isOwner } from "@/lib/billingRole";
 import { getClient, clinicianSeesClient } from "@/lib/clients";
-import { getAuthorization, AUTHORIZATIONS_ENABLED } from "@/lib/authorizations";
+import { getAuthorization, canUseAuthorizations } from "@/lib/authorizations";
 import { roiPdf } from "@/lib/authorizations/roiPdf";
 
 export const runtime = "nodejs";
@@ -9,10 +9,10 @@ export const dynamic = "force-dynamic";
 // Release of Information PDF, built from the SAVED (clinician-edited) record.
 // TIFEC's own form, reconstructed with their letterhead; signatures print blank.
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string; authId: string }> }) {
-  if (!AUTHORIZATIONS_ENABLED) return new Response("Not found.", { status: 404 });
   const { id, authId } = await params;
   const user = await getBillingUser();
   if (!user) return new Response("Not signed in.", { status: 401 });
+  if (!canUseAuthorizations(user.role)) return new Response("Not found.", { status: 404 });
 
   const client = await getClient(id);
   if (!client) return new Response("Client not found.", { status: 404 });

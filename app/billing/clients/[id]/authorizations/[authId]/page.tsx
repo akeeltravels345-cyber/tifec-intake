@@ -2,16 +2,16 @@ import Link from "next/link";
 import { redirect, notFound } from "next/navigation";
 import { getBillingUser, isBiller, isOwner } from "@/lib/billingRole";
 import { getClient, clinicianSeesClient } from "@/lib/clients";
-import { getAuthorization, AUTHORIZATIONS_ENABLED, AUTH_HSA_EMAIL_ENABLED } from "@/lib/authorizations";
+import { getAuthorization, canUseAuthorizations, AUTH_HSA_EMAIL_ENABLED } from "@/lib/authorizations";
 import AuthorizationEditor from "@/components/billing/AuthorizationEditor";
 
 export const dynamic = "force-dynamic";
 
 export default async function AuthorizationEditPage({ params }: { params: Promise<{ id: string; authId: string }> }) {
-  if (!AUTHORIZATIONS_ENABLED) notFound();
   const { id, authId } = await params;
   const user = await getBillingUser();
   if (!user) redirect(`/login?next=/billing/clients/${id}/authorizations/${authId}`);
+  if (!canUseAuthorizations(user.role)) notFound();
 
   const client = await getClient(id);
   if (!client) notFound();

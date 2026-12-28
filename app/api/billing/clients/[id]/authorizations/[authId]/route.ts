@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getBillingUser, isBiller, isOwner } from "@/lib/billingRole";
 import { getClient, clinicianSeesClient } from "@/lib/clients";
-import { getAuthorization, updateAuthorization, deleteAuthorization, AUTHORIZATIONS_ENABLED, type AuthStatus } from "@/lib/authorizations";
+import { getAuthorization, updateAuthorization, deleteAuthorization, canUseAuthorizations, type AuthStatus } from "@/lib/authorizations";
 import type { ReferralData } from "@/lib/authorizations/referralPdf";
 import type { ROIData } from "@/lib/authorizations/roiPdf";
 import type { AuthFormData } from "@/lib/authorizations/authFormPdf";
@@ -10,9 +10,9 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 async function gate(id: string, authId: string) {
-  if (!AUTHORIZATIONS_ENABLED) return { error: NextResponse.json({ error: "Not found." }, { status: 404 }) };
   const user = await getBillingUser();
   if (!user) return { error: NextResponse.json({ error: "Not signed in." }, { status: 401 }) };
+  if (!canUseAuthorizations(user.role)) return { error: NextResponse.json({ error: "Not found." }, { status: 404 }) };
   const client = await getClient(id);
   if (!client) return { error: NextResponse.json({ error: "Client not found." }, { status: 404 }) };
   const seesAll = isBiller(user.role) || isOwner(user.role);
