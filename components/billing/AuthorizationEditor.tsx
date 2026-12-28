@@ -28,6 +28,10 @@ export default function AuthorizationEditor({ clientId, authId, initialReferral,
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState(updatedAt);
   const [dirty, setDirty] = useState(false);
+  // HSA send panel: a review-before-send step (recipient + editable cover note).
+  const [send, setSend] = useState<null | { to: string; subject: string; message: string; attachments: string[] }>(null);
+  const [sending, setSending] = useState(false);
+  const [sendMsg, setSendMsg] = useState("");
 
   const set = <K extends keyof ReferralData>(k: K, v: ReferralData[K]) => { setD((p) => ({ ...p, [k]: v })); setDirty(true); };
   const setRoi = <K extends keyof ROIData>(k: K, v: ROIData[K]) => { setR((p) => ({ ...p, [k]: v })); setDirty(true); };
@@ -51,6 +55,31 @@ export default function AuthorizationEditor({ clientId, authId, initialReferral,
   async function saveAndPrint(which: "pdf" | "roi-pdf" | "authform-pdf") {
     if (dirty && !(await save())) return;
     window.open(`/api/billing/clients/${clientId}/authorizations/${authId}/${which}`, "_blank", "noopener,noreferrer");
+  }
+
+  // Save first, then open the HSA review panel with the default recipient + note.
+  async function openSend() {
+    if (dirty && !(await save())) return;
+    setSendMsg("");
+    const res = await fetch(`/api/billing/clients/${clientId}/authorizations/${authId}/email`);
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok || !j.ok) { setSendMsg(j.error || "Could not prepare the email."); setSend({ to: "", subject: "", message: "", attachments: [] }); return; }
+    setSend({ to: j.to || "", subject: j.subject || "", message: j.message || "", attachments: j.attachments || [] });
+  }
+
+  async function doSend() {
+    if (!send) return;
+    setSending(true); setSendMsg("");
+    try {
+      const res = await fetch(`/api/billing/clients/${clientId}/authorizations/${authId}/email`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ subject: send.subject, message: send.message }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || !j.ok) { setSendMsg(j.error || "Could not send."); return; }
+      setSendMsg(`Sent to ${j.to}. The packet is saved in the client's Documents.`);
+      setSend(null);
+    } finally { setSending(false); }
   }
 
   // Called as plain functions (not <Jsx/>) so the inputs don't remount and lose
@@ -290,10 +319,51 @@ export default function AuthorizationEditor({ clientId, authId, initialReferral,
         <button onClick={() => saveAndPrint(tab === "referral" ? "pdf" : tab === "roi" ? "roi-pdf" : "authform-pdf")} disabled={saving} style={{ font: "600 14px 'Open Sans'", padding: "9px 16px", borderRadius: 8, border: "1px solid var(--teal, #319a9f)", background: "var(--teal, #319a9f)", color: "#fff", cursor: "pointer" }}>
           Save &amp; print {tab === "referral" ? "referral" : tab === "roi" ? "ROI" : "authorization"}
         </button>
+        <button onClick={openSend} disabled={saving || sending} style={{ font: "600 14px 'Open Sans'", padding: "9px 16px", borderRadius: 8, border: "1px solid var(--teal-deep, #27787c)", background: "var(--card)", color: "var(--teal-deep, #27787c)", cursor: "pointer" }}>
+          Email all 3 to HSA…
+        </button>
         <span style={{ fontSize: 12, color: "var(--muted)", marginLeft: "auto" }}>
           {dirty ? "Unsaved changes" : savedAt ? `Saved ${new Date(savedAt).toLocaleString()}` : ""}
         </span>
       </div>
+
+      {sendMsg && !send && (
+        <p style={{ margin: "12px 0 0", fontSize: 13, color: sendMsg.startsWith("Sent") ? "var(--teal-deep, #27787c)" : "#b4532f", fontWeight: 600 }}>{sendMsg}</p>
+      )}
+
+      {send && (
+        <div style={{ marginTop: 16, border: "1px solid var(--line)", borderRadius: 12, padding: 16, background: "var(--card)" }}>
+          <h3 style={{ margin: "0 0 10px", fontSize: 14, fontWeight: 700 }}>Email authorization packet to HSA</h3>
+          <p style={{ margin: "0 0 12px", fontSize: 13, color: "var(--muted)" }}>
+            Attaches all three PDFs — HSA Referral, Release of Information, and the 3-page Authorization — and files a copy in the client&rsquo;s Documents. Review the note below before sending.
+          </p>
+          <div style={{ marginBottom: 10 }}>
+            <label style={LBL}>To</label>
+            <input style={{ ...INP, background: "var(--bg, #f7f7f5)" }} value={send.to} readOnly />
+          </div>
+          <div style={{ marginBottom: 10 }}>
+            <label style={LBL}>Subject</label>
+            <input style={INP} value={send.subject} onChange={(e) => setSend({ ...send, subject: e.target.value })} />
+          </div>
+          <div style={{ marginBottom: 10 }}>
+            <label style={LBL}>Attachments</label>
+            <div style={{ fontSize: 13, color: "var(--ink)" }}>{send.attachments.join(" · ")}</div>
+          </div>
+          <div style={{ marginBottom: 12 }}>
+            <label style={LBL}>Message</label>
+            <textarea style={{ ...INP, minHeight: 150, resize: "vertical", fontFamily: "inherit" }} value={send.message} onChange={(e) => setSend({ ...send, message: e.target.value })} />
+          </div>
+          {sendMsg && <p style={{ margin: "0 0 10px", fontSize: 13, color: "#b4532f", fontWeight: 600 }}>{sendMsg}</p>}
+          <div style={{ display: "flex", gap: 10 }}>
+            <button onClick={doSend} disabled={sending || !send.to} style={{ font: "600 14px 'Open Sans'", padding: "9px 18px", borderRadius: 8, border: "1px solid var(--teal-deep, #27787c)", background: "var(--teal-deep, #27787c)", color: "#fff", cursor: send.to ? "pointer" : "default", opacity: send.to ? 1 : 0.5 }}>
+              {sending ? "Sending…" : "Send packet to HSA"}
+            </button>
+            <button onClick={() => { setSend(null); setSendMsg(""); }} disabled={sending} style={{ font: "600 14px 'Open Sans'", padding: "9px 18px", borderRadius: 8, border: "1px solid var(--line)", background: "var(--card)", color: "var(--ink)", cursor: "pointer" }}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

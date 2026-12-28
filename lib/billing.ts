@@ -102,6 +102,9 @@ export interface ProviderConfig {
    *  the name shown on that reply-to. Falls back to the sender when unset. */
   claimsReplyToName?: string;
   claimsReplyToEmail?: string;
+  /** Where the HSA authorization packet (referral + ROI + 3-page authorization)
+   *  is emailed. Defaults to behaviouralhealth@hsa.ky when unset. */
+  hsaAuthEmail?: string;
 }
 export interface ServicesInvoiceLine {
   id: string;

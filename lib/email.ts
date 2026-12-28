@@ -827,3 +827,72 @@ export async function sendClaimEmail(args: ClaimEmailArgs & { pdf: Uint8Array; f
     return { sent: false, reason: `send failed: ${e?.code ? `[${e.code}] ` : ""}${detail}` };
   }
 }
+
+export interface AuthPacketAttachment { filename: string; pdf: Uint8Array }
+
+/** Default cover note to HSA Behavioural Health for an authorization packet. The
+ *  clinician can edit it per-send in the preview. */
+export function defaultAuthMessage(patientName: string, memberId?: string): string {
+  const lines = [
+    "Greetings to the Behavioural Health Team,",
+    "",
+    `Please find attached the authorization request for ${patientName}${memberId ? ` (member ${memberId})` : ""}, comprising the HSA referral, the signed Release of Information, and the completed authorization form.`,
+    "",
+    "Kindly process this request for continued behavioural health services. Please contact us if anything further is required.",
+    "",
+    "Thank you for your assistance.",
+  ];
+  if (claimEmailPlain()) lines.push("", CLAIM_SIGNATURE);
+  return lines.join("\n");
+}
+
+/** Email the HSA authorization packet (referral + ROI + 3-page authorization) to
+ *  the HSA Behavioural Health inbox. Mirrors sendClaimEmail: plain (TIFEC) or
+ *  branded layout, replies routed back to the practice. Several PDFs attached. */
+export async function sendAuthPacketEmail(args: {
+  to: string;
+  patientName: string;
+  practiceName: string;
+  memberId?: string;
+  subject: string;
+  message: string;
+  replyToName?: string;
+  replyToEmail?: string;
+  practice?: { addressLines?: string[]; phone?: string; email?: string; website?: string };
+  attachments: AuthPacketAttachment[];
+}): Promise<{ sent: boolean; reason?: string }> {
+  try {
+    const logo = claimEmailPlain() ? null : invoiceEmailLogo();
+    const logoCid = logo ? INVOICE_LOGO_CID : undefined;
+    // Reuse the claim email layout for a consistent look / disclaimer footer.
+    const { subject, text, html } = buildClaimEmail({
+      to: args.to, payerName: "HSA Behavioural Health", patientName: args.patientName,
+      practiceName: args.practiceName, claimCount: args.attachments.length, total: 0,
+      memberId: args.memberId, subject: args.subject, message: args.message,
+      replyToName: args.replyToName, replyToEmail: args.replyToEmail, practice: args.practice, logoCid,
+    });
+    if (!process.env.SMTP_HOST) {
+      console.log(`[email:dev] would email authorization packet for ${args.patientName} to ${args.to} — "${subject}"`);
+      return { sent: false, reason: "SMTP not configured (dev mode)" };
+    }
+    const attachments: nodemailer.SendMailOptions["attachments"] = args.attachments.map((a) => ({
+      filename: a.filename, content: Buffer.from(a.pdf), contentType: "application/pdf",
+    }));
+    if (logo && logoCid) {
+      attachments.push({ filename: "logo.png", content: logo, cid: logoCid, contentType: "image/png", contentDisposition: "inline" });
+    }
+    await transport().sendMail({
+      from: { name: args.practiceName || FROM_NAME, address: process.env.SMTP_FROM || process.env.SMTP_USER || "" },
+      to: args.to,
+      replyTo: args.replyToEmail ? { name: args.replyToName || "", address: args.replyToEmail } : undefined,
+      subject, text, html,
+      attachments,
+    });
+    return { sent: true };
+  } catch (err) {
+    console.error("Authorization email failed:", err);
+    const e = err as { response?: string; code?: string; message?: string };
+    const detail = e?.response || e?.message || String(err);
+    return { sent: false, reason: `send failed: ${e?.code ? `[${e.code}] ` : ""}${detail}` };
+  }
+}

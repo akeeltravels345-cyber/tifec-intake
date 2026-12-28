@@ -77,7 +77,7 @@ export interface ClientProfile {
 // Every email the system sends a client is logged here. Billing kinds carry the
 // invoice/payer fields; the scheduling/system kinds just carry subject + status.
 export type SentEmailKind =
-  | "invoice" | "claim"                                   // billing
+  | "invoice" | "claim" | "authorization"                 // billing
   | "booking" | "intake" | "reminder" | "reschedule"      // scheduling
   | "cancel" | "waitlist" | "birthday" | "portal" | "other";
 export interface SentEmail {
@@ -934,7 +934,8 @@ export async function recordSentEmail(id: string, entry: Omit<SentEmail, "id" | 
 
 // Human labels for the alert — no client name or address, just what was tried.
 const EMAIL_KIND_LABEL: Record<SentEmailKind, string> = {
-  invoice: "invoice", claim: "insurance claim", booking: "booking confirmation",
+  invoice: "invoice", claim: "insurance claim", authorization: "HSA authorization packet",
+  booking: "booking confirmation",
   intake: "intake invite", reminder: "appointment reminder", reschedule: "reschedule notice",
   cancel: "cancellation notice", waitlist: "waitlist offer", birthday: "birthday greeting",
   portal: "portal link", other: "email",
