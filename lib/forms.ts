@@ -463,8 +463,8 @@ function INSURANCE_SECTION(): FormSection {
       { name: "policy_holder_dob", label: "Policy holder's date of birth", type: "date", showIf: notPolicyHolder },
       { name: "insured_address", label: "Policy holder's mailing address", type: "textarea", showIf: notPolicyHolder },
       // Plan details - needed whether or not the client is the policy holder.
-      { name: "insurance_company", label: "Insurance company name", type: "text", showIf: usingInsurance },
-      { name: "insurance_policy_id", label: "Insurance policy ID number", type: "text", showIf: usingInsurance },
+      { name: "insurance_company", label: "Insurer (insurance company name)", type: "text", showIf: usingInsurance },
+      { name: "insurance_policy_id", label: "Member ID (insurance policy / ID number)", type: "text", showIf: usingInsurance },
     ],
   };
 }
