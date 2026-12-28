@@ -790,7 +790,7 @@ export default function ClientDetail({
       <div className="su-sec">
         <div className="su-sechead"><h2 className="su-sech">Insurance</h2>
           <span className="su-hint">The full insurance picture at a glance: plan, funds, deductible and every insured visit. Edit the funds and deductible below.</span></div>
-        <div className="su-card" style={{ padding: 16, marginBottom: 12 }}>
+        <div className="su-card" style={{ padding: 16 }}>
           <InsuranceOverview
             insurerName={insurers.find((i) => i.id === insurerId)?.name ?? null}
             memberId={profile.insurance?.memberId}
@@ -805,8 +805,7 @@ export default function ClientDetail({
               return { id: e.id, date: a?.date ?? e.date, codeLabel: a?.codeLabel || e.note || "Manual adjustment", charge: a?.total ?? e.amount, toDeductible: e.amount, note: e.note };
             })}
           />
-        </div>
-        <div className="su-card" style={{ padding: 16 }}>
+          <div className="cd-insdiv" />
           <BenefitPanel
             clientId={id}
             benefit={benefit}
