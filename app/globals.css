@@ -4205,6 +4205,8 @@ html.tm-banner-open .bo-side { height: calc(100vh - 74px); }
 .cal-col.today .cal-slots { background: rgba(49,154,159,.04); }
 .cal-slots { position: relative; height: calc(100% - 30px); cursor: copy; }
 .cal-line { position: absolute; left: 0; right: 0; border-top: 1px solid var(--line-soft, var(--bg)); }
+.cal-now { position: absolute; left: 0; right: 0; height: 0; border-top: 2px solid #e5484d; z-index: 6; pointer-events: none; }
+.cal-now::before { content: ""; position: absolute; left: -1px; top: -4.5px; width: 9px; height: 9px; border-radius: 50%; background: #e5484d; box-shadow: 0 0 0 2px var(--card); }
 .cal-appt { position: absolute; border-radius: 6px; border-left: 3px solid var(--teal); background: var(--surface-2, var(--panel)); padding: 5px 8px; overflow: hidden; cursor: pointer; box-shadow: 0 1px 2px rgba(30,42,60,.08); font-size: 12.5px; }
 .cal-intake { position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--gold, #BE8127); box-shadow: 0 0 0 2px var(--surface, #fff); }
 .cal-appt:hover { filter: brightness(0.98); box-shadow: 0 2px 6px rgba(30,42,60,.14); }

@@ -130,6 +130,10 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
   const [moreOpen, setMoreOpen] = useState(false); // mobile "More" tools menu
   const [phone, setPhone] = useState(false); // taller grid rows on phones
   const HOUR = phone ? HOUR_PHONE : HOUR_DESKTOP;
+  // Live "current time" line on the grid. Re-tick each minute so the red line
+  // tracks the clock while the page is open.
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => { const id = setInterval(() => setNowMs(Date.now()), 60000); return () => clearInterval(id); }, []);
   const [shared, setShared] = useState(false); // "Copied" flash on the Share button
 
   // The booking page to share. If a single clinician is in focus (locked, or
@@ -600,6 +604,15 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
                   onMouseMove={(e) => slotMove(e, day)}
                   onMouseUp={(e) => slotUp(e, day)}>
                   {Array.from({ length: DAY_END - DAY_START }, (_, i) => <div key={i} className="cal-line" style={{ top: i * HOUR }} />)}
+                  {(() => {
+                    // A red "now" line, only on today's column and only while the
+                    // clock sits inside the visible window.
+                    const iso = new Date(nowMs).toISOString();
+                    if (cayDay(iso) !== day) return null;
+                    const nm = cayMinutes(iso);
+                    if (nm < DAY_START * 60 || nm > DAY_END * 60) return null;
+                    return <div className="cal-now" style={{ top: ((nm - DAY_START * 60) / 60) * HOUR }} title={`Now · ${label12(nm)}`} aria-hidden />;
+                  })()}
                   {who !== "all" && closedRegions(who, day).map((r, i) => (
                     <div key={`c${i}`} className="cal-closed" style={{ top: ((r.s - DAY_START * 60) / 60) * HOUR, height: ((r.e - r.s) / 60) * HOUR }} />
                   ))}
