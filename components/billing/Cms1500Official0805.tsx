@@ -253,4 +253,7 @@ export const OFFICIAL_0805_CSS = OFFICIAL_CSS + `
 .cf-dx4 { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 16px; margin-top: 4px; }
 .cf-dx4 .cf-dx { color: var(--fd); font-weight: 600; font-size: 9px; border-bottom: 1px solid #e7cdc8; }
 .cf-dx4 .cf-dx i { color: var(--fr); font-style: normal; font-weight: 800; margin-right: 3px; }
+/* box 24I: the preprinted "NPI" qualifier sits at the RIGHT edge of the ID QUAL
+   column on the printed form (abutting box 24J), so right-align it to match. */
+.cf-0805 .cf-svcrow .i { text-align: right; }
 `;
