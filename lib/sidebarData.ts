@@ -14,6 +14,7 @@ import { NOTES_ENABLED } from "@/lib/sessionNotes";
 import { getAvatar } from "@/lib/users";
 import { listClients } from "@/lib/clients";
 import { isSchedulingApp } from "@/lib/appMode";
+import { canUseAuthorizations } from "@/lib/authorizations";
 
 export interface SidebarData {
   role: "owner" | "biller" | "clinician";
@@ -38,6 +39,8 @@ export interface SidebarData {
   // the admin; viewingAsRole = the role currently being impersonated (null when
   // the admin is on their own menu); switchTargets = who to impersonate per role.
   canSwitchViews: boolean;
+  // Owner/admin tester access to the Authorizations queue (canUseAuthorizations).
+  canAuthorizations: boolean;
   viewingAsRole: "owner" | "biller" | "clinician" | null;
   viewingAsName: string | null;
   switchTargets: { owner: string | null; biller: string | null; clinician: string | null };
@@ -66,6 +69,7 @@ export async function getSidebarData(me: Clinician): Promise<SidebarData> {
     role: billingRoleOf(me),
     hasBilling,
     canSwitchViews,
+    canAuthorizations: hasBilling && canUseAuthorizations(billingRoleOf(me)),
     viewingAsRole: impersonating ? billingRoleOf(me) : null,
     viewingAsName: impersonating ? me.name : null,
     switchTargets: { owner: pick("owner"), biller: pick("biller"), clinician: pick("clinician") },

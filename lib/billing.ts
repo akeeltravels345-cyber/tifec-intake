@@ -25,6 +25,11 @@ export interface Insurer {
   billStyle?: "claim" | "invoice";
   /** Claims email — where the biller sends this payer's CMS-1500 for processing. */
   email?: string;
+  /** This payer requires an insurer referral/authorization to bill (e.g. CINICO /
+   *  HSA). When set, a client on this payer with an expiring/expired referral
+   *  surfaces in the Authorizations queue. UNSET = no referral needed (most
+   *  payers and self-pay), so the queue never over-flags them. */
+  requiresReferral?: boolean;
   /** Insurance BENEFIT-POOL behaviour (V2 auto-calc). When set, this payer treats
    *  the client's annual benefit (ClientBenefit) as a pool: the copay % applies
    *  while the pool has funds, then coverage changes per this rule once it's used
@@ -314,6 +319,7 @@ async function ensureInsurerColumns(sql: Awaited<ReturnType<typeof pg>>): Promis
     await sql`ALTER TABLE billing_insurers ADD COLUMN IF NOT EXISTS bill_style TEXT`;
     await sql`ALTER TABLE billing_insurers ADD COLUMN IF NOT EXISTS email TEXT`;
     await sql`ALTER TABLE billing_insurers ADD COLUMN IF NOT EXISTS benefit_run_out TEXT`;
+    await sql`ALTER TABLE billing_insurers ADD COLUMN IF NOT EXISTS requires_referral BOOLEAN`;
     insurerColsEnsured = true;
   } catch (e) { console.error("ensureInsurerColumns failed:", e); }
 }
@@ -323,21 +329,21 @@ export async function listInsurers(): Promise<Insurer[]> {
     const sql = await pg();
     await ensureInsurerColumns(sql);
     const rows = (await sql`SELECT * FROM billing_insurers ORDER BY name`) as Record<string, unknown>[];
-    return rows.map((r) => ({ id: r.id as string, name: r.name as string, copayType: r.copay_type as CopayType, copayRate: num(r.copay_rate), active: !!r.active, claimCode: r.claim_code ? String(r.claim_code) : undefined, billStyle: r.bill_style === "invoice" ? "invoice" : undefined, email: r.email ? String(r.email) : undefined, benefitRunOut: (BENEFIT_RUN_OUT as readonly string[]).includes(String(r.benefit_run_out)) ? (String(r.benefit_run_out) as BenefitRunOut) : undefined }));
+    return rows.map((r) => ({ id: r.id as string, name: r.name as string, copayType: r.copay_type as CopayType, copayRate: num(r.copay_rate), active: !!r.active, claimCode: r.claim_code ? String(r.claim_code) : undefined, billStyle: r.bill_style === "invoice" ? "invoice" : undefined, email: r.email ? String(r.email) : undefined, benefitRunOut: (BENEFIT_RUN_OUT as readonly string[]).includes(String(r.benefit_run_out)) ? (String(r.benefit_run_out) as BenefitRunOut) : undefined, requiresReferral: r.requires_referral ? true : undefined }));
   }
   return readJson<Insurer[]>(INS_FILE, []);
 }
 
 export async function upsertInsurer(ins: Omit<Insurer, "id"> & { id?: string }): Promise<Insurer> {
-  const row: Insurer = { id: ins.id || randomId(), name: ins.name, copayType: ins.copayType, copayRate: ins.copayRate, active: ins.active ?? true, claimCode: ins.claimCode?.trim() || undefined, billStyle: ins.billStyle === "invoice" ? "invoice" : undefined, email: ins.email?.trim() || undefined, benefitRunOut: (BENEFIT_RUN_OUT as readonly string[]).includes(String(ins.benefitRunOut)) ? (ins.benefitRunOut as BenefitRunOut) : undefined };
+  const row: Insurer = { id: ins.id || randomId(), name: ins.name, copayType: ins.copayType, copayRate: ins.copayRate, active: ins.active ?? true, claimCode: ins.claimCode?.trim() || undefined, billStyle: ins.billStyle === "invoice" ? "invoice" : undefined, email: ins.email?.trim() || undefined, benefitRunOut: (BENEFIT_RUN_OUT as readonly string[]).includes(String(ins.benefitRunOut)) ? (ins.benefitRunOut as BenefitRunOut) : undefined, requiresReferral: ins.requiresReferral ? true : undefined };
   if (usePostgres) {
     const sql = await pg();
     await ensureInsurerColumns(sql); // make sure claim_code/bill_style/email exist before we write them
     try {
       await sql`
-        INSERT INTO billing_insurers (id, name, copay_type, copay_rate, active, claim_code, bill_style, email, benefit_run_out)
-        VALUES (${row.id}, ${row.name}, ${row.copayType}, ${row.copayRate}, ${row.active}, ${row.claimCode ?? null}, ${row.billStyle ?? null}, ${row.email ?? null}, ${row.benefitRunOut ?? null})
-        ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, copay_type = EXCLUDED.copay_type, copay_rate = EXCLUDED.copay_rate, active = EXCLUDED.active, claim_code = EXCLUDED.claim_code, bill_style = EXCLUDED.bill_style, email = EXCLUDED.email, benefit_run_out = EXCLUDED.benefit_run_out`;
+        INSERT INTO billing_insurers (id, name, copay_type, copay_rate, active, claim_code, bill_style, email, benefit_run_out, requires_referral)
+        VALUES (${row.id}, ${row.name}, ${row.copayType}, ${row.copayRate}, ${row.active}, ${row.claimCode ?? null}, ${row.billStyle ?? null}, ${row.email ?? null}, ${row.benefitRunOut ?? null}, ${row.requiresReferral ?? null})
+        ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, copay_type = EXCLUDED.copay_type, copay_rate = EXCLUDED.copay_rate, active = EXCLUDED.active, claim_code = EXCLUDED.claim_code, bill_style = EXCLUDED.bill_style, email = EXCLUDED.email, benefit_run_out = EXCLUDED.benefit_run_out, requires_referral = EXCLUDED.requires_referral`;
     } catch (e) {
       if (!isMissingColumn(e)) throw e; // a real failure must surface, not silently drop columns
       try {
