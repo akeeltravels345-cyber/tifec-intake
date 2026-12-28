@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import Foldable from "./Foldable";
 
 // An at-a-glance insurance picture for a client: plan facts, thin funds/deductible
@@ -36,6 +37,7 @@ export default function InsuranceOverview({
   deductible: DeductibleFacts | null;   // null when the client has no deductible
   visits: DedVisit[];                    // visits applied to the deductible, any order
 }) {
+  const [open, setOpen] = useState(false);
   const applied = [...visits].sort((a, b) => b.date.localeCompare(a.date));
 
   const missing: string[] = [];
@@ -55,17 +57,24 @@ export default function InsuranceOverview({
 
   return (
     <div className="ins-ov">
-      <div className="ins-top">
+      <button type="button" className="ins-top" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         <div className="ins-id">
-          <div className="ins-insurer">{insurerName || "No insurer"}</div>
+          <div className="ins-insurer">{insurerName || "No insurer"}<span className="ins-chev" aria-hidden>{open ? " ▾" : " ▸"}</span></div>
           <div className="ins-sub">{sub.map((s, i) => <span key={i} className={i === 1 && (refStale || refSoon) ? "ins-amber" : ""}>{i > 0 ? " · " : ""}{s}</span>)}</div>
+          {!open && (benefit || deductible) && (
+            <div className="ins-collapsed">
+              {benefit && <span>Funds {money0(Math.max(0, benefit.remaining))} left</span>}
+              {benefit && deductible && <span> · </span>}
+              {deductible && <span>Deductible {deductible.remaining > 0 ? `${money0(deductible.remaining)} to go` : "met"}</span>}
+            </div>
+          )}
         </div>
         {insurerName && (missing.length > 0
           ? <span className="ins-chip warn"><i /> needs {missing.join(", ")}</span>
           : <span className="ins-chip ok"><i /> claim-ready</span>)}
-      </div>
+      </button>
 
-      {(benefit || deductible) && (
+      {open && (benefit || deductible) && (
         <div className="ins-meters">
           {benefit && (
             <div className="ins-meter">
@@ -84,6 +93,7 @@ export default function InsuranceOverview({
         </div>
       )}
 
+      {open && (
       <div className="ins-ledg">
         <div className="ins-caption">Visits applied to the deductible</div>
         {applied.length === 0 ? (
@@ -108,10 +118,13 @@ export default function InsuranceOverview({
           </Foldable>
         )}
       </div>
+      )}
 
       <style>{`
         .ins-ov { display: flex; flex-direction: column; gap: 16px; }
-        .ins-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+        .ins-top { width: 100%; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; background: none; border: 0; padding: 0; margin: 0; text-align: left; cursor: pointer; font: inherit; color: inherit; }
+        .ins-chev { color: var(--muted); font-size: .8rem; }
+        .ins-collapsed { font-size: .82rem; color: var(--muted); margin-top: 4px; }
         .ins-insurer { font-size: 1.02rem; font-weight: 650; letter-spacing: -.01em; }
         .ins-sub { font-size: .82rem; color: var(--muted); margin-top: 1px; }
         .ins-amber { color: #b07a1e; }
