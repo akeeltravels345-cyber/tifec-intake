@@ -130,6 +130,9 @@ export default function ClientDetail({
   const [acCodes, setAcCodes] = useState<string[]>([]);
   const [acPaidDate, setAcPaidDate] = useState(today);
   const [acStage, setAcStage] = useState<"tobill" | "awaiting" | "paid">("awaiting");
+  // Quick-capture of a missing Member ID straight from the log-a-session form,
+  // prompted (never required) when the charge has an insurer but none is on file.
+  const [acMemberId, setAcMemberId] = useState("");
   // Date-of-service caution for the add-charge form: warns once when the charge is
   // dated outside the current month or in the future, then confirming lets it save.
   const [acDateWarn, setAcDateWarn] = useState<{ future: boolean } | null>(null);
@@ -441,6 +444,17 @@ export default function ClientDetail({
     if (!fFirst.trim()) { setMsg("A first name is required."); return; }
     patchProfile(buildProfile(), () => { setMsg("Saved."); setEdit(false); }, { first: fFirst.trim(), last: fLast.trim() });
   };
+  // Save just a Member ID captured from the log-a-session prompt. buildProfile()
+  // reconstructs the whole profile from the loaded values, so nothing else is lost;
+  // we only override insurance.memberId.
+  async function saveMemberIdFromDos() {
+    const v = acMemberId.trim();
+    if (!v) return;
+    setMemberId(v); // keep the edit card in sync
+    const next = buildProfile();
+    next.insurance = { ...(next.insurance ?? {}), memberId: v };
+    await patchProfile(next, () => { setMsg("Member ID saved."); setAcMemberId(""); });
+  }
   async function saveReferral() {
     setBusy(true); setMsg("");
     try {
@@ -1003,6 +1017,17 @@ export default function ClientDetail({
                 )}
                 {acInsurer && chargeAfterReferral(acDate, profile.referral?.endDate) && (
                   <p className="cd-refwarn">⚠ This date is after the referral ends ({profile.referral?.endDate}). It won&apos;t be paid.</p>
+                )}
+                {acInsurer && !profile.insurance?.memberId && (
+                  <div className="cd-refwarn" style={{ background: "#fff6e5", color: "#8a5a00" }}>
+                    <div>No <b>Member ID</b> on file for {first}. Add it so the claim is complete — you can still save this charge without it.</div>
+                    {canEdit && (
+                      <div style={{ display: "flex", gap: 6, marginTop: 6, alignItems: "center", flexWrap: "wrap" }}>
+                        <input className="ls-in" placeholder="Member / ID no." value={acMemberId} onChange={(e) => setAcMemberId(e.target.value)} style={{ maxWidth: 220 }} />
+                        <button type="button" className="ls-save" disabled={busy || !acMemberId.trim()} onClick={saveMemberIdFromDos}>Save ID</button>
+                      </div>
+                    )}
+                  </div>
                 )}
                 {acDateWarn && (
                   <div className="ls-doswarn">

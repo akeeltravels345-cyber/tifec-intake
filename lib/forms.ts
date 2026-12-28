@@ -428,6 +428,8 @@ export const COUPLES_INTAKE: FormSection[] = [
 // =============================================================================
 /** Dropdown value a client picks when their insurer is not in the list. */
 export const OTHER_INSURER = "Other (not listed)";
+/** Dropdown value for a client who pays out of pocket (no insurer → self-pay). */
+export const SELF_PAY_INSURER = "Self-Pay";
 
 function INSURANCE_SECTION(insurerNames: string[] = []): FormSection {
   const usingInsurance: FieldCondition = { field: "use_insurance", equals: "Yes" };
@@ -444,10 +446,11 @@ function INSURANCE_SECTION(insurerNames: string[] = []): FormSection {
           name: "insurance_company",
           label: "Insurer (insurance company name)",
           type: "select",
-          options: [...insurerNames, OTHER_INSURER],
+          options: [...insurerNames, SELF_PAY_INSURER, OTHER_INSURER],
+          required: true,
           showIf: usingInsurance,
         }
-      : { name: "insurance_company", label: "Insurer (insurance company name)", type: "text", showIf: usingInsurance };
+      : { name: "insurance_company", label: "Insurer (insurance company name)", type: "text", required: true, showIf: usingInsurance };
   // Shown only when the client picks "Other" from the dropdown.
   const otherInsurerField: FormField = {
     name: "insurance_company_other",
