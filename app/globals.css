@@ -6135,7 +6135,8 @@ body:has(.mapp) .sitefoot { display: none !important; }
 
 /* Seasonal snow — winter only, staff screens (see components/Snow.tsx). A faint,
    non-interactive overlay; pale blue so it reads on the light UI, soft white on dark. */
-.xsnow { position: fixed; inset: 0; z-index: 50; pointer-events: none; overflow: hidden; }
+.xsnow { position: fixed; inset: 0; z-index: 50; pointer-events: none; overflow: hidden; transition: opacity 1.4s ease; }
+.xsnow.fading { opacity: 0; }
 .xsnow span {
   position: absolute; top: -8vh; line-height: 1;
   color: rgba(120, 155, 205, .95);
