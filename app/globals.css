@@ -1494,7 +1494,9 @@ a.ov-crow:hover .ov-crow-go { color: var(--brand); }
    Design handoff: Newsreader + Open Sans, paper background, left sidebar.
    ===================================================================== */
 body:has(.biz)::before, body:has(.biz) > .brandbar { display: none; }
-body:has(.biz) { background: var(--panel); }
+/* The staff shell's background lives on the body (not .biz) so the seasonal snow
+   layer can sit behind the content. Visually identical to before. */
+body:has(.biz) { background: radial-gradient(1100px 460px at 92% -12%, rgba(47,142,147,.13), transparent 58%), var(--paper); }
 .biz {
   --indigo: #2E3192; --indigo-soft: #4B4FA6; --teal: #2F8E93; --teal-deep: #256E72;
   --ink: #22283A; --muted: #6B7580; --faint: #6B7580;
@@ -1502,7 +1504,7 @@ body:has(.biz) { background: var(--panel); }
   --amber: #BE8127; --amber-bg: #F6ECD9; --amber-line: #ECD9B8;
   --neg: #a5432f; --pos: #2c7a55; --green: #2c7a55;
   display: flex; min-height: 100vh;
-  background: radial-gradient(1100px 460px at 92% -12%, rgba(47,142,147,.13), transparent 58%), var(--paper);
+  background: transparent; /* background now on body:has(.biz) so snow sits behind */
   font-family: "Open Sans", system-ui, -apple-system, sans-serif; color: var(--ink);
   -webkit-font-smoothing: antialiased;
 }
@@ -5153,7 +5155,7 @@ a.cal-linktext:hover { text-decoration: underline; }
       --indigo: #9297dd; --indigo-soft: #a7abe6; --teal: #57ada8; --teal-deep: #6cc2bd;
       --amber: #d6a45f; --amber-bg: #2a2413; --amber-line: #43381c;
       --neg: #df8b7e; --pos: #6fbb8d; --green: #6fbb8d; --neg-bg: #2c211e; --pos-bg: #1b2620;
-      background: var(--paper);
+      background: transparent; /* background on body:has(.biz) so snow sits behind */
     }
     :root[data-theme="dark"], :root[data-theme="dark"] body { background: var(--bg); }
     :root[data-theme="dark"] body:has(.biz) { background: var(--paper); }
@@ -6135,7 +6137,8 @@ body:has(.mapp) .sitefoot { display: none !important; }
 
 /* Seasonal snow — winter only, staff screens (see components/Snow.tsx). A faint,
    non-interactive overlay; pale blue so it reads on the light UI, soft white on dark. */
-.xsnow { position: fixed; inset: 0; z-index: 50; pointer-events: none; overflow: hidden; }
+.xsnow { position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; transition: opacity 1.4s ease; }
+.xsnow.fading { opacity: 0; }
 .xsnow span {
   position: absolute; top: -8vh; line-height: 1;
   color: rgba(120, 155, 205, .95);
