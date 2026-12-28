@@ -28,10 +28,11 @@ const phone = (p?: string) => { const d = (p ?? "").replace(/\D/g, ""); return d
 
 // NOTE: this preview is a WYSIWYG of the printed PDF (lib/cms1500Pdf.ts). Any box
 // the PDF leaves blank is left blank here too — patient/insured address (5/7),
-// insured policy/group no. (11), insurance plan name (11c) and the per-line NPI
-// qualifier + rendering ID (24I/24J). The fuller on-screen scan lives on the
-// "Review sheet" tab (Cms1500Form). Keep the two in lock-step: if the PDF starts
-// drawing one of these, un-blank it here as well.
+// insured policy/group no. (11), insurance plan name (11c) and the per-line
+// rendering provider ID (24J). The "NPI" qualifier (24I) stays: it's preprinted
+// on the PDF's blank-form image, so it must show here to match. The fuller
+// on-screen scan lives on the "Review sheet" tab (Cms1500Form). Keep the two in
+// lock-step: if the PDF starts drawing one of these, un-blank it here as well.
 
 export default function Cms1500Official0805({ f, provider, legalName = "The Institute for Essential Care Ltd" }: {
   f: ClaimForm;
@@ -203,7 +204,7 @@ export default function Cms1500Official0805({ f, provider, legalName = "The Inst
             <span className="f">{l ? money(l.charge) : ""}</span>
             <span className="g">{l?.units ?? ""}</span>
             <span className="h"></span>
-            <span className="i"></span>
+            <span className="i">{l ? "NPI" : ""}</span>
             <span className="j"></span>
           </div>
         ))}
