@@ -214,12 +214,6 @@ export default function UnifiedSidebar({ data, isDev = false }: { data: SidebarD
     window.location.href = target === "owner" ? "/billing/overview" : target === "biller" ? "/billing/biller" : "/billing/me";
   }
   const SWITCHES = [["me", "Me"], ["owner", "Owner"], ["biller", "Biller"], ["clinician", "Clinician"]] as const;
-  async function signOut() {
-    document.cookie = "dev_role=; path=/; max-age=0";
-    document.cookie = "dev_as=; path=/; max-age=0";
-    await fetch("/api/auth/logout", { method: "POST" });
-    window.location.href = "/login?next=/today";
-  }
 
   // Collapsible nav groups ("More / admin"): the open/closed choice is remembered
   // per browser, and a group always opens when the page you're on lives inside it.
@@ -324,9 +318,11 @@ export default function UnifiedSidebar({ data, isDev = false }: { data: SidebarD
           <div className="bo-usr">
             <div className="bo-uav">{avatar ? <img src={avatar} alt="" /> : initialsOf(name)}</div>
             <div style={{ minWidth: 0 }}><div className="bo-un">{name}</div><div className="bo-ur">{roleLabel}</div></div>
-            <button type="button" className="bo-signout" onClick={signOut} title="Sign out" aria-label="Sign out">
+            {/* A real link (not an onClick) so sign-out works even if the page's
+                JavaScript hasn't hydrated. /logout clears the session server-side. */}
+            <a className="bo-signout" href="/logout" title="Sign out" aria-label="Sign out">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" /></svg>
-            </button>
+            </a>
           </div>
           <Link href="/account" className="bo-acctlink">Account &amp; settings</Link>
         </div>

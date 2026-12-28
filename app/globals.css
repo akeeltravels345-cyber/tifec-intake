@@ -1601,8 +1601,11 @@ body:has(.biz) { background: var(--panel); }
 .bo-uav { width: 34px; height: 34px; border-radius: 50%; background: linear-gradient(135deg, var(--teal), var(--indigo)); color: #fff; font: 500 14px "Newsreader", serif; display: flex; align-items: center; justify-content: center; }
 .bo-un { font-size: 13px; font-weight: 600; }
 .bo-ur { font-size: 11px; color: var(--faint); }
-.bo-signout { margin-left: auto; flex: none; border: 1px solid var(--edge); background: var(--surface); color: var(--muted); width: 30px; height: 30px; border-radius: 8px; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.bo-signout { margin-left: auto; flex: none; border: 1px solid var(--edge); background: var(--surface); color: var(--muted); width: 30px; height: 30px; border-radius: 8px; display: flex; align-items: center; justify-content: center; cursor: pointer; text-decoration: none; }
 .bo-signout:hover { border-color: var(--neg); color: var(--neg); }
+/* The sign-out control is now an <a>; keep its icon muted (not the .biz a indigo). */
+.biz a.bo-signout { color: var(--muted); }
+.biz a.bo-signout:hover { color: var(--neg); }
 .bo-main { flex: 1; min-width: 0; padding: 30px 40px 56px; max-width: 1180px; }
 /* The calendar agenda fills the whole page (no 1180px cap) so the week grid
    uses the full width — wider columns, far less text wrapping. Other pages,
