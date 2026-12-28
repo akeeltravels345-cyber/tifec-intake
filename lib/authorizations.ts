@@ -25,6 +25,8 @@ import { caymanToday } from "./caymanTime";
 import type { Client } from "./clients";
 import type { ReferralData } from "./authorizations/referralPdf";
 import type { ROIData } from "./authorizations/roiPdf";
+import type { AuthFormData } from "./authorizations/authFormPdf";
+import type { BillingSession } from "./billing";
 
 // WORK IN PROGRESS — OFF everywhere until we're ready to ship. Unlike the other
 // beta flags (which default on), this one defaults OFF: set AUTHORIZATIONS_ENABLED=1
@@ -42,8 +44,9 @@ export interface Authorization {
   clientId: string;
   status: AuthStatus;
   referral: ReferralData;
-  roi: ROIData;        // Release of Information (sibling field set)
-  createdBy: string;   // clinician id who started it
+  roi: ROIData;         // Release of Information (sibling field set)
+  authForm: AuthFormData; // 3-page HSA Authorization form (sibling field set)
+  createdBy: string;    // clinician id who started it
   createdAt: string;   // ISO
   updatedAt: string;   // ISO
 }
@@ -81,12 +84,13 @@ async function ensureTable() {
 }
 
 // The encrypted blob is everything except the columns we query/sort by.
-interface AuthBlob { referral: ReferralData; roi?: ROIData }
+interface AuthBlob { referral: ReferralData; roi?: ROIData; authForm?: AuthFormData }
+const emptyAuthForm = (): AuthFormData => ({ checks: {}, fields: {} });
 function rowToAuth(r: Record<string, unknown>): Authorization {
   const blob = JSON.parse(decrypt(String(r.data_enc))) as AuthBlob;
   return {
     id: String(r.id), clientId: String(r.client_id), status: String(r.status) as AuthStatus,
-    referral: blob.referral, roi: blob.roi ?? {}, createdBy: r.created_by ? String(r.created_by) : "",
+    referral: blob.referral, roi: blob.roi ?? {}, authForm: blob.authForm ?? emptyAuthForm(), createdBy: r.created_by ? String(r.created_by) : "",
     createdAt: new Date(String(r.created_at)).toISOString(), updatedAt: new Date(String(r.updated_at)).toISOString(),
   };
 }
@@ -112,13 +116,13 @@ export async function getAuthorization(id: string): Promise<Authorization | null
   return readJson<Authorization[]>(FILE, []).find((a) => a.id === id) ?? null;
 }
 
-export async function createAuthorization(clientId: string, referral: ReferralData, roi: ROIData, by: string): Promise<Authorization> {
+export async function createAuthorization(clientId: string, referral: ReferralData, roi: ROIData, authForm: AuthFormData, by: string): Promise<Authorization> {
   const now = new Date().toISOString();
-  const auth: Authorization = { id: randomId(), clientId, status: "draft", referral, roi, createdBy: by, createdAt: now, updatedAt: now };
+  const auth: Authorization = { id: randomId(), clientId, status: "draft", referral, roi, authForm, createdBy: by, createdAt: now, updatedAt: now };
   if (usePostgres) {
     await ensureTable();
     const sql = await pg();
-    const enc = encrypt(JSON.stringify({ referral, roi } satisfies AuthBlob));
+    const enc = encrypt(JSON.stringify({ referral, roi, authForm } satisfies AuthBlob));
     await sql`INSERT INTO billing_authorizations (id, client_id, status, data_enc, created_by, created_at, updated_at)
       VALUES (${auth.id}, ${clientId}, ${auth.status}, ${enc}, ${by}, ${now}, ${now})`;
   } else {
@@ -131,20 +135,21 @@ export async function createAuthorization(clientId: string, referral: ReferralDa
 
 /** Save edited field values and/or move the status. Patient edits always win —
  *  the PDF is generated from what's stored here, not from the prefill. */
-export async function updateAuthorization(id: string, patch: { referral?: ReferralData; roi?: ROIData; status?: AuthStatus }): Promise<Authorization | null> {
+export async function updateAuthorization(id: string, patch: { referral?: ReferralData; roi?: ROIData; authForm?: AuthFormData; status?: AuthStatus }): Promise<Authorization | null> {
   const current = await getAuthorization(id);
   if (!current) return null;
   const next: Authorization = {
     ...current,
     referral: patch.referral ?? current.referral,
     roi: patch.roi ?? current.roi,
+    authForm: patch.authForm ?? current.authForm,
     status: patch.status ?? current.status,
     updatedAt: new Date().toISOString(),
   };
   if (usePostgres) {
     await ensureTable();
     const sql = await pg();
-    const enc = encrypt(JSON.stringify({ referral: next.referral, roi: next.roi } satisfies AuthBlob));
+    const enc = encrypt(JSON.stringify({ referral: next.referral, roi: next.roi, authForm: next.authForm } satisfies AuthBlob));
     await sql`UPDATE billing_authorizations SET status = ${next.status}, data_enc = ${enc}, updated_at = ${next.updatedAt} WHERE id = ${id}`;
   } else {
     const all = readJson<Authorization[]>(FILE, []);
@@ -205,6 +210,65 @@ export function buildReferralPrefill(client: Client, clinicianName = ""): Referr
     signerName: clinicianName, // treating clinician, printed under the label
     dateOfReferral: dayFirst(caymanToday()),
     financialStatus: "hsa",
+  };
+}
+
+/** Auto-derive the HSA Summary Report from the client's logged (attended)
+ *  sessions: count, first and most-recent visit, and a frequency guess. These
+ *  are DEFAULTS the clinician edits; missed-session count stays blank (not
+ *  tracked here). */
+export function deriveAuthSummary(sessions: BillingSession[]): { attended: string; firstVisit: string; recentVisit: string; frequency: string } {
+  const dates = sessions.map((s) => s.dateOfService).filter(Boolean).sort();
+  if (dates.length === 0) return { attended: "", firstVisit: "", recentVisit: "", frequency: "" };
+  const first = dates[0], last = dates[dates.length - 1];
+  let frequency = "";
+  if (dates.length >= 2) {
+    const d0 = new Date(first + "T00:00:00Z").getTime();
+    const d1 = new Date(last + "T00:00:00Z").getTime();
+    const avgDays = (d1 - d0) / 86400000 / (dates.length - 1);
+    frequency = avgDays <= 10 ? "Weekly, 1 hr" : avgDays <= 20 ? "Fortnightly, 1 hr" : "Monthly, 1 hr";
+  }
+  return { attended: String(dates.length), firstVisit: dayFirst(first), recentVisit: dayFirst(last), frequency };
+}
+
+/** Build the 3-page HSA Authorization prefill: identity from the client hub, the
+ *  summary auto-derived from sessions, diagnosis from intake, and the common
+ *  default ticks (Authorization, ROI signed, and the three baked defaults). The
+ *  TIFEC constants (subscriber=CINICO, clinic name, address, HPC #) are baked
+ *  into the blank form, so they are left out of the data to avoid double-print. */
+export function buildAuthPrefill(
+  client: Client,
+  opts: { clinicianName?: string; insurerName?: string; summary?: ReturnType<typeof deriveAuthSummary> } = {},
+): AuthFormData {
+  const p = client.profile;
+  const a = p.address ?? {};
+  const address = [a.line1, a.line2, a.city, a.region].map((s) => (s ?? "").trim()).filter(Boolean).join(", ");
+  const dx = p.diagnosis ?? [];
+  const sum = opts.summary ?? { attended: "", firstVisit: "", recentVisit: "", frequency: "" };
+  return {
+    checks: {
+      choiceAuthorization: true,
+      roiSignedYes: true,
+      objMentalHealth: true, // baked default
+      dischargeNo: true,     // baked default
+      complianceNA: true,    // baked default
+    },
+    fields: {
+      patientName: `${client.last}, ${client.first}`.replace(/^,\s*|,\s*$/g, "").trim(),
+      patientAddress: address,
+      healthPlanName: opts.insurerName ?? "",
+      healthPlanGroup: p.insurance?.groupNo ?? "",
+      memberId: p.insurance?.memberId ?? "",
+      patientDob: dayFirst(p.dob),
+      providerName: opts.clinicianName ?? "",
+      dxPrimary: dx[0] ?? "",
+      dxSecondary: dx[1] ?? "",
+      dxProvisional: dx[2] ?? "",
+      sessionsAttended: sum.attended,
+      firstVisit: sum.firstVisit,
+      recentVisit: sum.recentVisit,
+      frequency: sum.frequency,
+    },
   };
 }
 

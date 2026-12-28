@@ -30,7 +30,7 @@ export default async function AuthorizationEditPage({ params }: { params: Promis
           Prefilled from the client record. Change or add anything below, then print. The HSA referral prints as an exact copy of the government form; the Release of Information prints on TIFEC letterhead. Both go out unsigned for a hand signature.
         </p>
       </div>
-      <AuthorizationEditor clientId={id} authId={authId} initialReferral={auth.referral} initialRoi={auth.roi ?? {}} updatedAt={auth.updatedAt} />
+      <AuthorizationEditor clientId={id} authId={authId} initialReferral={auth.referral} initialRoi={auth.roi ?? {}} initialAuthForm={auth.authForm ?? { checks: {}, fields: {} }} updatedAt={auth.updatedAt} />
     </div>
   );
 }
