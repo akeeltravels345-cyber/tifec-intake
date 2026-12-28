@@ -1,6 +1,6 @@
 import { getBillingUser, isBiller, isOwner } from "@/lib/billingRole";
 import { getClient, clinicianSeesClient } from "@/lib/clients";
-import { getAuthorization } from "@/lib/authorizations";
+import { getAuthorization, AUTHORIZATIONS_ENABLED } from "@/lib/authorizations";
 import { referralPdf } from "@/lib/authorizations/referralPdf";
 
 export const runtime = "nodejs";
@@ -9,6 +9,7 @@ export const dynamic = "force-dynamic";
 // Pixel-exact HSA referral PDF, built from the SAVED (clinician-edited) record.
 // The original blank form is the untouched background; only the data is ours.
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string; authId: string }> }) {
+  if (!AUTHORIZATIONS_ENABLED) return new Response("Not found.", { status: 404 });
   const { id, authId } = await params;
   const user = await getBillingUser();
   if (!user) return new Response("Not signed in.", { status: 401 });

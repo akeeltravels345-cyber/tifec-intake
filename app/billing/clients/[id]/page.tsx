@@ -14,7 +14,7 @@ import { listNotesForClient, NOTES_ENABLED } from "@/lib/sessionNotes";
 import ClientDetail, { type Activity } from "@/components/billing/ClientDetail";
 import SessionNotes from "@/components/billing/SessionNotes";
 import AuthorizationsCard from "@/components/billing/AuthorizationsCard";
-import { listAuthorizations } from "@/lib/authorizations";
+import { listAuthorizations, AUTHORIZATIONS_ENABLED } from "@/lib/authorizations";
 
 export const dynamic = "force-dynamic";
 
@@ -77,7 +77,10 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
   const todayStr = caymanToday();
 
   // CINICO / HSA authorizations for this client (prefilled, editable, print-ready).
-  const authRows = (await listAuthorizations(id)).map((a) => ({ id: a.id, status: a.status, createdAt: a.createdAt, updatedAt: a.updatedAt }));
+  // Work in progress — only loaded/shown when the feature flag is armed.
+  const authRows = AUTHORIZATIONS_ENABLED
+    ? (await listAuthorizations(id)).map((a) => ({ id: a.id, status: a.status, createdAt: a.createdAt, updatedAt: a.updatedAt }))
+    : [];
 
   // Record history: every logged change to this client's record OR any of its
   // charges (views excluded), newest first. Tokens tie the client + its sessions.
@@ -134,11 +137,13 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
         cptCodes={cptCodes.filter((c) => c.active).map((c) => ({ code: c.code, description: c.description, fee: c.fee ?? 0 }))}
         history={changeLog}
       />
-      <div className="su-card" style={{ marginTop: 20, padding: "18px 20px" }}>
-        <h2 className="su-sech" style={{ margin: "0 0 3px" }}>Authorizations</h2>
-        <p className="su-sub" style={{ margin: "0 0 14px" }}>CINICO / HSA referral paperwork, prefilled from this record. Review, edit, then print an exact copy of the HSA form.</p>
-        <AuthorizationsCard clientId={client.id} initial={authRows} />
-      </div>
+      {AUTHORIZATIONS_ENABLED && (
+        <div className="su-card" style={{ marginTop: 20, padding: "18px 20px" }}>
+          <h2 className="su-sech" style={{ margin: "0 0 3px" }}>Authorizations</h2>
+          <p className="su-sub" style={{ margin: "0 0 14px" }}>CINICO / HSA referral paperwork, prefilled from this record. Review, edit, then print an exact copy of the HSA form.</p>
+          <AuthorizationsCard clientId={client.id} initial={authRows} />
+        </div>
+      )}
       {canSeeNotes && (
         <div className="su-card" style={{ marginTop: 20, padding: "18px 20px" }}>
           <h2 className="su-sech" style={{ margin: "0 0 3px" }}>Session notes</h2>

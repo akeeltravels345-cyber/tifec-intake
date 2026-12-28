@@ -2,12 +2,13 @@ import { NextResponse } from "next/server";
 import { getBillingUser, isBiller, isOwner } from "@/lib/billingRole";
 import { getClient, clinicianSeesClient } from "@/lib/clients";
 import { getClinician } from "@/lib/clinicians";
-import { listAuthorizations, createAuthorization, buildReferralPrefill } from "@/lib/authorizations";
+import { listAuthorizations, createAuthorization, buildReferralPrefill, AUTHORIZATIONS_ENABLED } from "@/lib/authorizations";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 async function gate(id: string) {
+  if (!AUTHORIZATIONS_ENABLED) return { error: NextResponse.json({ error: "Not found." }, { status: 404 }) };
   const user = await getBillingUser();
   if (!user) return { error: NextResponse.json({ error: "Not signed in." }, { status: 401 }) };
   const client = await getClient(id);

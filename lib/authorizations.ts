@@ -25,6 +25,12 @@ import { caymanToday } from "./caymanTime";
 import type { Client } from "./clients";
 import type { ReferralData } from "./authorizations/referralPdf";
 
+// WORK IN PROGRESS — OFF everywhere until we're ready to ship. Unlike the other
+// beta flags (which default on), this one defaults OFF: set AUTHORIZATIONS_ENABLED=1
+// to work on it in dev or to arm it in prod. Every entry point (profile card,
+// editor page, API routes) checks this so nothing is reachable while it's off.
+export const AUTHORIZATIONS_ENABLED = process.env.AUTHORIZATIONS_ENABLED === "1";
+
 export type AuthStatus = "draft" | "generated" | "submitted" | "approved";
 
 /** One CINICO authorization packet for a client. `referral` holds the editable
