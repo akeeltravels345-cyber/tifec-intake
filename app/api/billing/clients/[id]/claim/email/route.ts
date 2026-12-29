@@ -160,7 +160,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const baseName = claimPdfBaseName(client.last, client.first, forms);
   const subject = subjectOverride || claimEmailSubject({ last: client.last, first: client.first, memberId: forms[0]?.memberId, payerName: payer.name, forms });
 
-  const result = await sendClaimEmail({
+  // A sample (demo) client's claim must NEVER reach a real insurer inbox. Run the
+  // whole flow (store the PDF, mark billed, record history) but transmit nothing.
+  const result = client.profile.sample
+    ? { sent: true as const }
+    : await sendClaimEmail({
     to,
     payerName: payer.name,
     patientName,
