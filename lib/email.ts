@@ -693,7 +693,9 @@ export async function sendInvoiceEmail(args: InvoiceEmailArgs & { pdf: Uint8Arra
     return { sent: true };
   } catch (err) {
     console.error("Invoice email failed:", err);
-    return { sent: false, reason: "send failed" };
+    const e = err as { code?: string; response?: string; message?: string };
+    const detail = e?.response || e?.message || String(err);
+    return { sent: false, reason: `send failed: ${e?.code ? `[${e.code}] ` : ""}${detail}` };
   }
 }
 
