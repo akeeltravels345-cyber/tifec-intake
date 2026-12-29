@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import { getCurrentClinician } from "@/lib/auth";
 import { billingRoleOf, canConfigureBilling } from "@/lib/billingRole";
 import { insertSession, listSessions, deleteSession, listInsurers } from "@/lib/billing";
-import { resolveClient, listSampleClients, deleteClient, type ClientReferral, type ClientProfile } from "@/lib/clients";
+import { resolveClient, getClient, listSampleClients, deleteClient, type ClientReferral, type ClientProfile } from "@/lib/clients";
+import { getClinician } from "@/lib/clinicians";
+import { buildReferralPrefill, buildRoiPrefill, buildAuthPrefill, deriveAuthSummary, createAuthorization, listAuthorizations, deleteAuthorization } from "@/lib/authorizations";
 import { insertSubmission, listSubmissions, deleteSubmission } from "@/lib/db";
 import { importAppointment, deleteAppointment, listAppointments } from "@/lib/scheduling";
 import { encrypt, secureToken, randomId } from "@/lib/crypto";
@@ -36,6 +38,7 @@ interface Demo {
   referral?: (now: number) => ClientReferral;
   appts: (now: number) => Appt[];
   sched?: SchedAppt[];
+  seedAuth?: boolean;          // pre-start a prefilled HSA authorization packet (CINICO)
 }
 
 const DEMO: Demo[] = [
@@ -61,7 +64,9 @@ const DEMO: Demo[] = [
     sched: [{ days: -4, hour: 14, title: "Therapy session", status: "seen", mode: "in_person" }] },
 
   // 3) MINOR billed via a guardian, referral EXPIRED, with a session after the end date.
-  { first: "Cara", last: "Sample-Ivy", insurerKey: "CINICO", dob: `${YEAR - 12}-01-22`, sex: "F", dx: ["F90.0"], memberId: "SMP-1003",
+  //    Expired CINICO referral -> appears in the Authorizations queue; ships with a
+  //    pre-started, prefilled HSA authorization packet to demo the paperwork.
+  { first: "Cara", last: "Sample-Ivy", insurerKey: "CINICO", dob: `${YEAR - 12}-01-22`, sex: "F", dx: ["F90.0"], memberId: "SMP-1003", seedAuth: true,
     guardian: { name: "Maria Sample-Ivy", relationship: "Mother", email: "maria.demo@example.com", phone: "345-555-1003" }, benefit: 4000,
     referral: (n) => ({ source: "Dr. Marcus Ebanks", months: 1, startDate: rel(n, -200), endDate: rel(n, -14), sessions: 6 }),
     appts: (n) => [
@@ -168,6 +173,23 @@ export async function POST() {
       });
       appts++;
     }
+    // Pre-start a prefilled HSA authorization packet (referral + ROI + 3-page form),
+    // mirroring POST /clients/[id]/authorizations, so the queue has a ready one to open.
+    if (d.seedAuth) {
+      const client = await getClient(clientId);
+      if (client) {
+        const clinicianName = getClinician(CLINICIAN)?.name ?? "Demo Clinician";
+        const insurerName = insurerId ? insurers.find((i) => i.id === insurerId)?.name ?? "" : "";
+        const sessions = await listSessions({ clientId });
+        await createAuthorization(
+          clientId,
+          buildReferralPrefill(client, clinicianName),
+          buildRoiPrefill(client, clinicianName),
+          buildAuthPrefill(client, { clinicianName, insurerName, summary: deriveAuthSummary(sessions) }),
+          me.id,
+        );
+      }
+    }
     created++;
   }
   return NextResponse.json({ ok: true, created, appts });
@@ -185,7 +207,12 @@ export async function DELETE() {
   let removedSessions = 0;
   for (const s of sessions) if (s.clientId && ids.has(s.clientId)) { await deleteSession(s.id); removedSessions++; }
   const { deleteDocFilesForClient } = await import("@/lib/clientDocs");
-  for (const c of samples) { await deleteDocFilesForClient(c.id); await deleteClient(c.id); }
+  let removedAuths = 0;
+  for (const c of samples) {
+    for (const a of await listAuthorizations(c.id)) { await deleteAuthorization(a.id); removedAuths++; }
+    await deleteDocFilesForClient(c.id);
+    await deleteClient(c.id);
+  }
 
   // Scheduling: the demo appointments (stable ids start with "sample-appt-").
   let removedAppts = 0;
@@ -201,5 +228,5 @@ export async function DELETE() {
     if (name.includes("Sample-")) { if (await deleteSubmission(r.token, null)) removedIntake++; }
   }
 
-  return NextResponse.json({ ok: true, removedClients: samples.length, removedSessions, removedAppts, removedIntake });
+  return NextResponse.json({ ok: true, removedClients: samples.length, removedSessions, removedAppts, removedIntake, removedAuths });
 }
