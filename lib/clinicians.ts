@@ -406,6 +406,22 @@ export const CLINICIANS: Clinician[] = [
     test: true,           // opens the schedule + video-connection gates for it
     privateBooking: true, // allow booking it by direct link (for end-to-end calendar testing)
   },
+  // DEMO / TRAINING clinician. A real treating account (it can hold clients) with
+  // billing access, used for on-screen training in front of staff. The Setup
+  // "Add sample clients" seeder assigns the fake Sample- clients to this account,
+  // so signing in here shows ONLY demo clients and never real client PHI.
+  // intakeHidden keeps it off the public booking page and the intake picker.
+  // Set its login from the admin area, then remove the samples afterward.
+  {
+    id: "demo-clinician",
+    billingBeta: true,
+    name: "Demo Clinician",
+    credentials: "Training account",
+    email: "demo@caymanessentialcare.com",
+    forms: ["individual", "couples", "dsm5-level1-adult", "child-intake", "psychoed-intake"],
+    extraSections: [],
+    intakeHidden: true,
+  },
 ];
 
 export function getClinician(id: string): Clinician | undefined {
