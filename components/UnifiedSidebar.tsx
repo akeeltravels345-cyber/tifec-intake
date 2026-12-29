@@ -90,9 +90,8 @@ export default function UnifiedSidebar({ data, isDev = false }: { data: SidebarD
   // HIPAA compliance tracker — an in-app board (owner + admin). First item in the
   // Team group so it's easy to find.
   const uHipaa: Item = { href: "/team/hipaa", label: "HIPAA", icon: IcKey, match: (p) => p.startsWith("/team/hipaa"), highlight: hipaaGlow };
-  // Personal notebook: each person's own private markdown notes (replacing the
-  // Supernotes app). Available to everyone; notes are private to their author.
-  const uNotebook: Item = { href: "/notebook", label: "Notebook", icon: IcDoc, match: (p) => p.startsWith("/notebook") };
+  // Personal notebook: hidden from the menu until the feature is ready (routes
+  // still exist, just not linked in the sidebar yet).
   // Authorizations work queue (owner/admin) — clients whose referral is expiring
   // or expired, plus (Phase 2) new referrals from the public portal.
   const uAuthorizations: Item = { href: "/billing/authorizations", label: "Authorizations", icon: IcDoc, badge: authPending, match: (p) => p.startsWith("/billing/authorizations") };
@@ -122,7 +121,7 @@ export default function UnifiedSidebar({ data, isDev = false }: { data: SidebarD
         { href: "/scheduling/reports", label: "Insights", icon: IcOverview, match: (p) => p.startsWith("/scheduling/reports") },
         { href: "/billing/fees", label: "Earnings", icon: IcQueue, match: (p) => p.startsWith("/billing/fees") },
       ] },
-      { label: "Team", items: [uNotices, uMessages, uNotebook] },
+      { label: "Team", items: [uNotices, uMessages] },
       { label: "Admin", items: [
         { href: "/schedule", label: "Scheduling", icon: IcToday, match: (p) => p.startsWith("/schedule") || p.startsWith("/scheduling") },
         ...(canAuthorizations ? [uAuthorizations] : []),
@@ -148,7 +147,6 @@ export default function UnifiedSidebar({ data, isDev = false }: { data: SidebarD
       ...(hasBilling ? [clients] : []),
       ...(canAuthorizations ? [uAuthorizations] : []),
       ...(showNotes ? [notesLink] : []),
-      uNotebook,
       ...(hasBilling && !owner && !biller ? [logSession] : []),
     ];
     groups.push({ label: "Client care", items: care });
