@@ -406,11 +406,12 @@ export const CLINICIANS: Clinician[] = [
     test: true,           // opens the schedule + video-connection gates for it
     privateBooking: true, // allow booking it by direct link (for end-to-end calendar testing)
   },
-  // DEMO / TRAINING clinician. A real treating account (it can hold clients) with
-  // billing access, used for on-screen training in front of staff. The Setup
-  // "Add sample clients" seeder assigns the fake Sample- clients to this account,
-  // so signing in here shows ONLY demo clients and never real client PHI.
-  // intakeHidden keeps it off the public booking page and the intake picker.
+  // DEMO / TRAINING clinician. A FULL treating clinician (NOT intakeHidden) with
+  // billing access, so when staff sign in to train, the menu, scheduling and every
+  // screen look EXACTLY like a real clinician's. The Setup "Add sample clients"
+  // seeder assigns the fake Sample- clients to this account, so it shows only demo
+  // clients and never real PHI. It is kept OFF the public booking page by an id
+  // check in isPublicBookable below (so it never shows to real website visitors).
   // Set its login from the admin area, then remove the samples afterward.
   {
     id: "demo-clinician",
@@ -420,16 +421,19 @@ export const CLINICIANS: Clinician[] = [
     email: "demo@caymanessentialcare.com",
     forms: ["individual", "couples", "dsm5-level1-adult", "child-intake", "psychoed-intake"],
     extraSections: [],
-    intakeHidden: true,
   },
 ];
+
+/** The on-screen training account (see CLINICIANS). A full treating clinician for
+ *  fidelity, but never offered to real clients on the public booking page. */
+export const DEMO_CLINICIAN_ID = "demo-clinician";
 
 export function getClinician(id: string): Clinician | undefined {
   return CLINICIANS.find((c) => c.id === id);
 }
 
 /** Shown in the public booking picker and included in the "any available" pool. */
-export const isPublicBookable = (c: Clinician): boolean => !c.intakeHidden && c.contact !== "biller";
+export const isPublicBookable = (c: Clinician): boolean => c.id !== DEMO_CLINICIAN_ID && !c.intakeHidden && c.contact !== "biller";
 /** Can be booked at all — public clinicians plus private-link-only ones (Nick). */
 export const isBookableClinician = (c: Clinician): boolean => isPublicBookable(c) || !!c.privateBooking;
 /** The public list for the booking picker. */

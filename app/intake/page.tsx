@@ -1,7 +1,7 @@
 import Link from "next/link";
 import IntakeForm, { type ClinicianLite } from "@/components/IntakeForm";
 import ForceLightTheme from "@/components/ForceLightTheme";
-import { CLINICIANS } from "@/lib/clinicians";
+import { CLINICIANS, DEMO_CLINICIAN_ID } from "@/lib/clinicians";
 import { buildSections, clientLabel } from "@/lib/forms";
 import { listInsurers } from "@/lib/billing";
 
@@ -26,8 +26,9 @@ export default async function IntakePage({
   }
   // `intakeHidden` keeps an account out of the browsable clinician list, but a
   // direct link to it (e.g. the admin previewing their own form) must still work.
+  // The demo/training account is never offered to the public here either.
   const clinicians: ClinicianLite[] = CLINICIANS.filter(
-    (c) => !c.intakeHidden || c.id === params.clinician
+    (c) => c.id === params.clinician || (!c.intakeHidden && c.id !== DEMO_CLINICIAN_ID)
   ).map((c) => ({
     id: c.id,
     name: c.name,
