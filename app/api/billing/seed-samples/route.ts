@@ -28,8 +28,9 @@ interface Appt { date: string; code: string; fee: number; copayDue: number; copa
 interface SchedAppt { days: number; hour: number; title: string; status: "booked" | "seen" | "cancelled"; mode: "in_person" | "virtual"; }
 interface Demo {
   first: string; last: string; insurerKey?: string; // substring of the insurer's name, e.g. "CINICO"
-  dob: string; sex: "M" | "F"; dx: string[]; memberId: string;
+  dob: string; sex: "M" | "F"; dx: string[]; memberId: string; groupNo?: string;
   email?: string; phone?: string;
+  address?: { line1: string; city: string; region: string; postal: string };
   guardian?: { name: string; relationship: string; email: string; phone: string };
   benefit?: number;            // total insurance funds for the plan year
   staleBenefitYear?: boolean;  // put funds on LAST year so they land on the roll-over review
@@ -66,7 +67,8 @@ const DEMO: Demo[] = [
   // 3) MINOR billed via a guardian, referral EXPIRED, with a session after the end date.
   //    Expired CINICO referral -> appears in the Authorizations queue; ships with a
   //    pre-started, prefilled HSA authorization packet to demo the paperwork.
-  { first: "Cara", last: "Sample-Ivy", insurerKey: "CINICO", dob: `${YEAR - 12}-01-22`, sex: "F", dx: ["F90.0"], memberId: "SMP-1003", seedAuth: true,
+  { first: "Cara", last: "Sample-Ivy", insurerKey: "CINICO", dob: `${YEAR - 12}-01-22`, sex: "F", dx: ["F90.0", "F41.1"], memberId: "SMP-1003", groupNo: "CIN-0042", seedAuth: true,
+    phone: "345-555-2003", address: { line1: "12 Seaview Close", city: "George Town", region: "Grand Cayman", postal: "KY1-1104" },
     guardian: { name: "Maria Sample-Ivy", relationship: "Mother", email: "maria.demo@example.com", phone: "345-555-1003" }, benefit: 4000,
     referral: (n) => ({ source: "Dr. Marcus Ebanks", months: 1, startDate: rel(n, -200), endDate: rel(n, -14), sessions: 6 }),
     appts: (n) => [
@@ -141,10 +143,11 @@ export async function POST() {
     const benefitYear = d.staleBenefitYear ? YEAR - 1 : YEAR;
     const profile: ClientProfile = {
       dob: d.dob, sex: d.sex, diagnosis: d.dx, sample: true,
-      insurance: insurerId && d.memberId ? { memberId: d.memberId, relationship: d.guardian ? "child" : "self" } : undefined,
+      insurance: insurerId && d.memberId ? { memberId: d.memberId, relationship: d.guardian ? "child" : "self", groupNo: d.groupNo } : undefined,
       referral,
       email: d.email,
       phone: d.phone,
+      address: d.address,
       guardian: d.guardian,
       benefit: d.benefit ? { amount: d.benefit, year: benefitYear } : undefined,
       deductible: d.deductible ? { amount: d.deductible, year: YEAR } : undefined,
