@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getBillingUser, billingRoleOf } from "@/lib/billingRole";
+import { getBillingUser, billingRoleOf, isOwner, isBiller } from "@/lib/billingRole";
 import { canUseAuthorizations } from "@/lib/authorizations";
 import { getReferralSubmission, setReferralStatus } from "@/lib/referralInbox";
 import { addClients } from "@/lib/clients";
@@ -18,6 +18,8 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
   const user = await getBillingUser();
   if (!user) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
   if (!canUseAuthorizations(user.role)) return NextResponse.json({ error: "Not found." }, { status: 404 });
+  // Distributing a new public referral is an owner/biller triage action.
+  if (!(isOwner(user.role) || isBiller(user.role))) return NextResponse.json({ error: "Not allowed." }, { status: 403 });
 
   const sub = await getReferralSubmission(id);
   if (!sub) return NextResponse.json({ error: "Referral not found." }, { status: 404 });

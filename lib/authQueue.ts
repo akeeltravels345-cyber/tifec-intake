@@ -5,7 +5,7 @@
 // non-referral payers. Pure read: it joins the client store, the insurer list and
 // the authorization records; it writes nothing.
 // =============================================================================
-import { listAllClients } from "./clients";
+import { listAllClients, listClients } from "./clients";
 import { listInsurers } from "./billing";
 import { listAuthorizations } from "./authorizations";
 import { referralStatus } from "./referral";
@@ -24,9 +24,13 @@ export interface ReferralNeedRow {
 }
 
 /** Clients whose referral-requiring insurer authorization is expiring (within 30
- *  days) or expired. Most-overdue first. */
-export async function listReferralNeeds(): Promise<ReferralNeedRow[]> {
-  const [clients, insurers] = await Promise.all([listAllClients(), listInsurers()]);
+ *  days) or expired. Most-overdue first. Pass a clinicianId to scope to just that
+ *  clinician's own clients (owners/billers call it with none to see everyone). */
+export async function listReferralNeeds(clinicianId?: string): Promise<ReferralNeedRow[]> {
+  const [clients, insurers] = await Promise.all([
+    clinicianId ? listClients(clinicianId) : listAllClients(),
+    listInsurers(),
+  ]);
   const needsRef = new Map(insurers.map((i) => [i.id, i]));
   const today = caymanToday();
 

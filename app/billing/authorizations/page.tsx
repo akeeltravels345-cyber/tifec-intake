@@ -1,6 +1,6 @@
 import { redirect, notFound } from "next/navigation";
 import Link from "next/link";
-import { getBillingUser } from "@/lib/billingRole";
+import { getBillingUser, isOwner, isBiller } from "@/lib/billingRole";
 import { canUseAuthorizations } from "@/lib/authorizations";
 import { listReferralNeeds } from "@/lib/authQueue";
 import { listReferralSubmissions } from "@/lib/referralInbox";
@@ -9,16 +9,22 @@ import AuthorizationsQueue, { type PendingReferral } from "@/components/billing/
 
 export const dynamic = "force-dynamic";
 
-// Owner/admin work queue, two sections: (A) clients whose referral-requiring
+// Authorizations work queue, two sections: (A) clients whose referral-requiring
 // insurer authorization is expiring/expired, and (B) new referrals submitted
 // through the public /refer portal, awaiting accept/decline. Gated with
-// canUseAuthorizations, like every authorization entry point.
+// canUseAuthorizations, like every authorization entry point. Owners/billers see
+// every client and the public-referral triage; a treating clinician sees only
+// their OWN clients' referral needs (section A) and not the triage section.
 export default async function AuthorizationsQueuePage() {
   const user = await getBillingUser();
   if (!user) redirect("/login?next=/billing/authorizations");
   if (!canUseAuthorizations(user.role)) notFound();
 
-  const [needs, submissions] = await Promise.all([listReferralNeeds(), listReferralSubmissions("pending")]);
+  const seesAll = isOwner(user.role) || isBiller(user.role);
+  const [needs, submissions] = await Promise.all([
+    listReferralNeeds(seesAll ? undefined : user.clinician.id),
+    seesAll ? listReferralSubmissions("pending") : Promise.resolve([]),
+  ]);
   const pending: PendingReferral[] = submissions.map((s) => ({
     id: s.id,
     patientName: `${s.patient.first} ${s.patient.last}`.trim(),

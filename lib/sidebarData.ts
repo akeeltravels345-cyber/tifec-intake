@@ -68,10 +68,12 @@ export async function getSidebarData(me: Clinician): Promise<SidebarData> {
   const billingFolks = CLINICIANS.filter((c) => hasBillingBeta(c));
   const pick = (r: "owner" | "biller" | "clinician") =>
     billingFolks.find((c) => !isSystemAdmin(c) && billingRoleOf(c) === r && (r !== "clinician" || !c.intakeHidden))?.id ?? null;
-  // Only the tester cohort sees the Authorizations queue; only compute its
-  // pending-referral badge for them, so we don't query the inbox for everyone.
-  const canAuth = hasBilling && canUseAuthorizations(billingRoleOf(me));
-  const authPending = canAuth ? await countPendingReferrals().catch(() => 0) : 0;
+  // Every clinician can reach the Authorizations queue now. The pending-referral
+  // badge counts public-portal submissions, which only owners/billers triage, so
+  // compute it for them alone (and avoid querying the inbox for everyone else).
+  const myRole = billingRoleOf(me);
+  const canAuth = hasBilling && canUseAuthorizations(myRole);
+  const authPending = canAuth && (myRole === "owner" || myRole === "biller") ? await countPendingReferrals().catch(() => 0) : 0;
   return {
     role: billingRoleOf(me),
     hasBilling,

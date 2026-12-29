@@ -39,13 +39,16 @@ export const AUTHORIZATIONS_ENABLED = process.env.AUTHORIZATIONS_ENABLED === "1"
 // until Akeel is ready to send to HSA; set AUTH_HSA_EMAIL_ENABLED=1 to turn it on.
 export const AUTH_HSA_EMAIL_ENABLED = process.env.AUTH_HSA_EMAIL_ENABLED === "1";
 
-/** Who can use the authorizations feature right now. It's a limited tester
- *  rollout: owners and admins always have it (billingRoleOf folds admins into
- *  the "owner" role), so they can trial it on live clients. Setting
- *  AUTHORIZATIONS_ENABLED=1 opens it to everyone (full launch). Every entry point
- *  — profile card, editor page, API routes — checks this. */
+/** Who can use the authorizations feature. Now open to every clinician (owner,
+ *  biller and treating clinician), so clinicians can raise and print the HSA
+ *  paperwork for their OWN clients — the per-client entry points stay scoped by
+ *  `clinicianSeesClient`, and the work queue scopes to a clinician's own clients,
+ *  so this does not widen who sees whose clients. The public-referral triage
+ *  (accept/decline) stays owner/biller only. AUTHORIZATIONS_ENABLED=1 is kept as
+ *  a global override. Every entry point — profile card, editor page, API routes,
+ *  queue, sidebar — checks this. */
 export function canUseAuthorizations(role: string | undefined): boolean {
-  return AUTHORIZATIONS_ENABLED || role === "owner";
+  return AUTHORIZATIONS_ENABLED || role === "owner" || role === "biller" || role === "clinician";
 }
 
 export type AuthStatus = "draft" | "generated" | "submitted" | "approved";
