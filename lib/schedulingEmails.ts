@@ -5,7 +5,7 @@ import { appointmentInvite } from "./ical";
 import { caymanWhen } from "./caymanTime";
 import { type Appointment, listAppointmentTypes, listWaitlist, setWaitlistStatus } from "./scheduling";
 import { getClinician, isPublicBookable, CLINICIANS } from "./clinicians";
-import { matchingWaiters, createOfferForSlot, expireStaleOffers } from "./waitlistOffers";
+import { matchingWaiters, createOfferForSlot, expireStaleOffers, lastAutoOfferByEntry } from "./waitlistOffers";
 import { findWaitlistOpenings } from "./waitlistOpenings";
 
 const firstNameOf = (full: string) => full.trim().split(/\s+/)[0] || undefined;
@@ -231,4 +231,82 @@ export async function offerFittingOpeningsToWaitlist(origin: string): Promise<nu
     }
     return sent;
   } catch { return 0; }
+}
+
+export interface NewYearInviteRow {
+  name: string; email: string; service: string; clinician: string;
+  waitingDays: number; status: string; lastEmailedDaysAgo: number | null;
+}
+export interface NewYearInviteResult {
+  dryRun: boolean; include: "waiting" | "all"; sent: number;
+  toSend: NewYearInviteRow[]; alsoOnList: NewYearInviteRow[];
+}
+
+/** One-off "new year, would you like to schedule?" nudge for people on the
+ *  waitlist. This is NOT the openings cron: it carries no specific slot, just a
+ *  warm note and a booking link (prefilled to their service/clinician when known),
+ *  for people who have been waiting a while with nothing booked.
+ *
+ *  include "waiting" (default) targets only people still plainly waiting (not those
+ *  with a live offer who were just contacted); "all" also includes the offered ones
+ *  (use when the longest-waiters you want were just auto-offered and you still want
+ *  to reach them). dryRun sends nothing and returns exactly who would be emailed
+ *  plus everyone else on the list, so staff can preview before it goes out.
+ *  Best-effort; never throws. */
+export async function sendNewYearWaitlistInvite(
+  origin: string,
+  opts: { dryRun?: boolean; include?: "waiting" | "all" } = {},
+): Promise<NewYearInviteResult> {
+  const include = opts.include === "all" ? "all" : "waiting";
+  const base = origin.replace(/\/$/, "");
+  const [all, types, lastOffer] = await Promise.all([listWaitlist(false), listAppointmentTypes(), lastAutoOfferByEntry().catch(() => ({} as Record<string, string>))]);
+  const dayMs = 86400e3;
+  const now = Date.now();
+  const active = all.filter((e) => (e.status === "waiting" || e.status === "offered") && !!e.email);
+  const decorate = (e: (typeof active)[number]) => {
+    const t = e.typeId ? types.find((x) => x.id === e.typeId) : null;
+    const last = lastOffer[e.id];
+    return {
+      entry: e,
+      row: {
+        name: e.name, email: e.email as string,
+        service: t?.name || "", clinician: e.clinicianId ? (getClinician(e.clinicianId)?.name || "") : "",
+        waitingDays: Math.max(0, Math.floor((now - Date.parse(e.createdAt)) / dayMs)),
+        status: e.status,
+        lastEmailedDaysAgo: last ? Math.max(0, Math.floor((now - Date.parse(last)) / dayMs)) : null,
+      } as NewYearInviteRow,
+    };
+  };
+  const decorated = active.map(decorate).sort((a, b) => b.row.waitingDays - a.row.waitingDays);
+  const targetThis = (status: string) => (include === "all" ? true : status === "waiting");
+  const toSend = decorated.filter((d) => targetThis(d.row.status));
+  const alsoOnList = decorated.filter((d) => !targetThis(d.row.status));
+
+  if (opts.dryRun) {
+    return { dryRun: true, include, sent: 0, toSend: toSend.map((d) => d.row), alsoOnList: alsoOnList.map((d) => d.row) };
+  }
+
+  let sent = 0;
+  for (const { entry: e, row } of toSend) {
+    const q = new URLSearchParams();
+    if (e.clinicianId) q.set("clinician", e.clinicianId);
+    if (e.typeId) q.set("type", e.typeId);
+    const bookUrl = q.toString() ? `${base}/book?${q.toString()}` : `${base}/book`;
+    const clinician = e.clinicianId ? getClinician(e.clinicianId) : undefined;
+    const serviceBit = row.service ? ` for ${row.service}${row.clinician ? ` with ${row.clinician}` : ""}` : "";
+    try {
+      await sendBrandedEmail(e.email as string, "A fresh start for the new year?", {
+        heading: "A fresh start for the new year",
+        greetingName: firstNameOf(e.name),
+        intro: `Happy New Year from all of us at The Institute for Essential Care. You're on our waitlist${serviceBit}, and with the new year here we'd love to help you get booked in.`,
+        buttons: [{ label: "Book a time", url: bookUrl }],
+        note: "If now isn't the right moment, there's nothing you need to do and you'll keep your place on the waitlist.",
+        outro: "Or just reply to this email and we'll be glad to help find a time that suits you.",
+        replyTo: clinician?.email ? { name: clinician.name, email: clinician.email } : undefined,
+        log: { kind: "waitlist" },
+      });
+      sent++;
+    } catch { /* skip a single failed send */ }
+  }
+  return { dryRun: false, include, sent, toSend: toSend.map((d) => d.row), alsoOnList: alsoOnList.map((d) => d.row) };
 }
