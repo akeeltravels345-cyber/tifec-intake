@@ -62,6 +62,12 @@ export default function Invoice({ inv, printedAt }: { inv: InvoiceData; printedA
       <section className="inv-notes">
         {inv.managingProvider && <div className="inv-mp">Managing provider: {inv.managingProvider}</div>}
         <div>Please settle this invoice before your next visit. If you need support, speak with your clinician about a payment plan. Thank you for trusting us with your care.</div>
+        {inv.paymentNote && (
+          <div className="inv-pay">
+            <div className="inv-pay-h">How to pay</div>
+            <div className="inv-pay-b">{inv.paymentNote}</div>
+          </div>
+        )}
       </section>
 
       <footer className="inv-pagefoot">
@@ -111,6 +117,9 @@ export const INVOICE_CSS = `
   border-top: 1px solid #1a1d24; font-size: 11.5pt; font-weight: 700; font-variant-numeric: tabular-nums; }
 .inv-notes { font-size: 8.9pt; color: #5c636e; line-height: 1.6; max-width: 120mm; }
 .inv-mp { color: #1a1d24; font-weight: 600; margin-bottom: 5px; }
+.inv-pay { margin-top: 12px; padding: 11px 13px; background: #e2f0ef; border: 1px solid #256e72; border-radius: 8px; max-width: 120mm; }
+.inv-pay-h { color: #256e72; font-weight: 700; font-size: 10.5pt; margin-bottom: 3px; }
+.inv-pay-b { color: #1a1d24; font-weight: 700; font-size: 10.5pt; line-height: 1.5; }
 .inv-pagefoot { margin-top: 40px; padding-top: 12px; border-top: 1px solid #edeff3;
   font-size: 7.8pt; color: #a2a8b3; }
 
