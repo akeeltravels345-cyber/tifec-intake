@@ -180,6 +180,12 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
   const [notice, setNotice] = useState(""); // transient confirmation banner (e.g. series created)
   const [attName, setAttName] = useState("");
   const [attEmail, setAttEmail] = useState("");
+  // Existing-client typeahead for the appointment form: pick a known client to
+  // auto-fill their email and link the exact record (so confirmations/reminders
+  // reach them). Loaded once, lazily, the first time a non-block form opens.
+  const [clientDir, setClientDir] = useState<{ id: string; name: string; email: string; phone: string }[]>([]);
+  const clientDirLoaded = useRef(false);
+  const [nameFocus, setNameFocus] = useState(false);
   const days = view === "day" ? [anchor] : Array.from({ length: 7 }, (_, i) => addDays(monday, i));
   // Month grid: six Mon-start weeks covering the month of `anchor`.
   const monthGrid = (() => {
@@ -236,6 +242,17 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
     if (res.ok) { setAppts(data.appointments || []); setExtBusy(data.externalBusy || []); }
   }
   useEffect(() => { load(); /* eslint-disable-next-line */ }, [view, anchor, who]);
+
+  // Load the client directory once, the first time an appointment form opens, for
+  // the name typeahead. Scoped server-side to what this user may see.
+  useEffect(() => {
+    if (!draft || draft.kind === "block" || clientDirLoaded.current) return;
+    clientDirLoaded.current = true;
+    fetch("/api/scheduling/clients")
+      .then((r) => (r.ok ? r.json() : { clients: [] }))
+      .then((d) => setClientDir(Array.isArray(d.clients) ? d.clients : []))
+      .catch(() => {});
+  }, [draft]);
   // Phones open on Day view — a 7-column week grid is unusable at phone width.
   // Only nudges the initial default; a manual pick of Week/Month afterwards stays.
   useEffect(() => {
@@ -730,8 +747,35 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
               {draft.kind !== "block" ? (
                 <>
                   {!isGroup(draft) && <>
-                    <label className="cal-f grow"><span>Client name</span><input value={draft.clientName || ""} onChange={(e) => setDraft({ ...draft, clientName: e.target.value })} placeholder="Full name" autoFocus /></label>
-                    <label className="cal-f grow"><span>Client email</span><input value={draft.clientEmail || ""} onChange={(e) => setDraft({ ...draft, clientEmail: e.target.value })} placeholder="for confirmation & reminders" /></label>
+                    <label className="cal-f grow" style={{ position: "relative" }}><span>Client name</span>
+                      <input
+                        value={draft.clientName || ""}
+                        onChange={(e) => setDraft({ ...draft, clientName: e.target.value, clientId: null })}
+                        onFocus={() => setNameFocus(true)}
+                        onBlur={() => setTimeout(() => setNameFocus(false), 150)}
+                        placeholder="Full name" autoFocus autoComplete="off" />
+                      {(() => {
+                        const q = (draft.clientName || "").trim().toLowerCase();
+                        if (!nameFocus || q.length < 2 || draft.clientId) return null;
+                        const matches = clientDir.filter((c) => c.name.toLowerCase().includes(q) || c.email.toLowerCase().includes(q)).slice(0, 6);
+                        if (!matches.length) return null;
+                        return (
+                          <div style={{ position: "absolute", top: "100%", left: 0, right: 0, zIndex: 50, background: "var(--card,#fff)", border: "1px solid var(--line,#d7e3e4)", borderRadius: 8, boxShadow: "0 6px 20px rgba(0,0,0,.14)", marginTop: 4, maxHeight: 240, overflowY: "auto" }}>
+                            {matches.map((c) => (
+                              <button key={c.id} type="button"
+                                onMouseDown={(e) => { e.preventDefault(); setDraft({ ...draft, clientName: c.name, clientEmail: c.email || draft.clientEmail || "", clientId: c.id }); setNameFocus(false); }}
+                                style={{ display: "block", width: "100%", textAlign: "left", padding: "8px 12px", border: 0, borderBottom: "1px solid var(--line,#eef2f2)", background: "transparent", cursor: "pointer", font: "inherit" }}>
+                                <span style={{ fontWeight: 600 }}>{c.name}</span>
+                                {c.email
+                                  ? <span style={{ color: "var(--muted,#6b7e80)", fontSize: 12.5 }}>{"  "}{c.email}</span>
+                                  : <span style={{ color: "#b00020", fontSize: 12 }}>{"  "}no email on file</span>}
+                              </button>
+                            ))}
+                          </div>
+                        );
+                      })()}
+                    </label>
+                    <label className="cal-f grow"><span>Client email{draft.clientId ? <span style={{ color: "var(--teal-deep,#176b3a)", fontWeight: 700, fontSize: 11 }}> · linked</span> : null}</span><input value={draft.clientEmail || ""} onChange={(e) => setDraft({ ...draft, clientEmail: e.target.value })} placeholder="for confirmation & reminders" /></label>
                   </>}
                   <label className="cal-f grow"><span>Appointment type</span>
                     <select value={draft.typeId || ""} onChange={(e) => pickType(e.target.value)}>
