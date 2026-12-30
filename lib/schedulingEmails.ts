@@ -5,7 +5,7 @@ import { appointmentInvite } from "./ical";
 import { caymanWhen } from "./caymanTime";
 import { type Appointment, listAppointmentTypes, listWaitlist, setWaitlistStatus } from "./scheduling";
 import { getClinician, isPublicBookable, CLINICIANS } from "./clinicians";
-import { matchingWaiters, createOfferForSlot, expireStaleOffers, lastAutoOfferByEntry } from "./waitlistOffers";
+import { matchingWaiters, createOfferForSlot, expireStaleOffers, lastAutoOfferByEntry, listOffers } from "./waitlistOffers";
 import { findWaitlistOpenings } from "./waitlistOpenings";
 
 const firstNameOf = (full: string) => full.trim().split(/\s+/)[0] || undefined;
@@ -184,19 +184,26 @@ export async function offerFittingOpeningsToWaitlist(origin: string): Promise<nu
     // Release anyone frozen in "offered" by a now-lapsed offer so they're eligible.
     await expireStaleOffers().catch(() => {});
     const bookableIds = CLINICIANS.filter((c) => isPublicBookable(c) && !c.test).map((c) => c.id);
-    const [all, types] = await Promise.all([listWaitlist(false), listAppointmentTypes()]);
-    // Only contact people who are still plainly waiting (no live offer) and have an
-    // email. Passing just these to the matcher keeps slot allocation among them,
-    // longest-wait-first, one distinct slot each.
-    const waiting = all.filter((e) => e.status === "waiting" && !!e.email);
-    if (!waiting.length) return 0;
-    const openings = await findWaitlistOpenings(waiting, types, bookableIds).catch(() => []);
+    const [all, types, offers] = await Promise.all([listWaitlist(false), listAppointmentTypes(), listOffers().catch(() => [])]);
+    // Eligible = anyone on the list with an email who is NOT currently holding a
+    // LIVE claim link (an open offer whose time hasn't passed). This deliberately
+    // includes people stuck at "offered" by a stale/lapsed offer or an old manual
+    // "contacted" note, so a long-waiter never sits here uncontacted. Passing the
+    // whole eligible set to the matcher keeps slot allocation fair (longest-wait
+    // first, one distinct slot each); emailing someone gives them a fresh live
+    // offer, so the next run skips them (no double send).
+    const nowIso = new Date().toISOString();
+    const live = new Set<string>();
+    for (const o of offers) if (o.status === "open" && o.expiresAt > nowIso) for (const id of o.notifiedEntryIds) live.add(id);
+    const eligible = all.filter((e) => !!e.email && !live.has(e.id));
+    if (!eligible.length) return 0;
+    const openings = await findWaitlistOpenings(eligible, types, bookableIds).catch(() => []);
     if (!openings.length) return 0;
 
     const base = origin.replace(/\/$/, "");
     let sent = 0;
     for (const o of openings) {
-      const entry = waiting.find((e) => e.id === o.entryId);
+      const entry = eligible.find((e) => e.id === o.entryId);
       if (!entry || !entry.email) continue;
       const type = entry.typeId ? types.find((t) => t.id === entry.typeId) : null;
       if (!type) continue; // need a sized service to build the slot
