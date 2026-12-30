@@ -116,7 +116,7 @@ export default function WaitlistView({ initial, handled = [], openings = [], sta
       {rows.length > 0 && (
         <section className="wl2-open" aria-labelledby="wl2-open-h">
           <h2 id="wl2-open-h">Openings that fit</h2>
-          <p className="wl2-sub">Free slots in the next 10 days that match someone&apos;s request. Suggestions only: nothing is booked or held, and no one is emailed.</p>
+          <p className="wl2-sub">Free slots in the next 10 days that match someone&apos;s request. Each day we automatically email the longest-waiting person their best-fitting opening with a one-tap claim link; whoever claims first gets it. Nothing is booked or held until they claim. You can also contact someone by hand below.</p>
           {(() => {
             const shown = openings
               .map((o) => ({ o, r: rows.find((r) => r.id === o.entryId) }))

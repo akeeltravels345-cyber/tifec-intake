@@ -3,9 +3,10 @@
 import { sendBrandedEmail } from "./email";
 import { appointmentInvite } from "./ical";
 import { caymanWhen } from "./caymanTime";
-import { type Appointment, listAppointmentTypes, setWaitlistStatus } from "./scheduling";
-import { getClinician, isPublicBookable } from "./clinicians";
+import { type Appointment, listAppointmentTypes, listWaitlist, setWaitlistStatus } from "./scheduling";
+import { getClinician, isPublicBookable, CLINICIANS } from "./clinicians";
 import { matchingWaiters, createOfferForSlot, expireStaleOffers } from "./waitlistOffers";
+import { findWaitlistOpenings } from "./waitlistOpenings";
 
 const firstNameOf = (full: string) => full.trim().split(/\s+/)[0] || undefined;
 const organizerEmail = () => process.env.SMTP_FROM || process.env.SMTP_USER || undefined;
@@ -161,6 +162,70 @@ export async function offerFreedSlotToWaitlist(a: Appointment, origin: string): 
           log: { kind: "waitlist" },
         });
         await setWaitlistStatus(entryId, "offered");
+        sent++;
+      } catch { /* skip a single failed send */ }
+    }
+    return sent;
+  } catch { return 0; }
+}
+
+/** Daily "openings that fit" outreach. For each person still only *waiting* (no
+ *  live offer) with an email, find the earliest free slot in the next 10 days that
+ *  fits their request — same rules as the public booking page, via
+ *  findWaitlistOpenings — and email them a personal one-tap claim link. Reuses the
+ *  same offer machinery as the cancellation auto-fill: the slot is re-checked at
+ *  claim time and the first to claim wins. Emailing flips the person to "offered",
+ *  so nobody is emailed twice until that offer lapses (expireStaleOffers releases
+ *  them once the offered time has passed). Only publicly-bookable, non-test
+ *  clinicians are ever suggested. Best-effort; never throws. Returns how many
+ *  clients were emailed. */
+export async function offerFittingOpeningsToWaitlist(origin: string): Promise<number> {
+  try {
+    // Release anyone frozen in "offered" by a now-lapsed offer so they're eligible.
+    await expireStaleOffers().catch(() => {});
+    const bookableIds = CLINICIANS.filter((c) => isPublicBookable(c) && !c.test).map((c) => c.id);
+    const [all, types] = await Promise.all([listWaitlist(false), listAppointmentTypes()]);
+    // Only contact people who are still plainly waiting (no live offer) and have an
+    // email. Passing just these to the matcher keeps slot allocation among them,
+    // longest-wait-first, one distinct slot each.
+    const waiting = all.filter((e) => e.status === "waiting" && !!e.email);
+    if (!waiting.length) return 0;
+    const openings = await findWaitlistOpenings(waiting, types, bookableIds).catch(() => []);
+    if (!openings.length) return 0;
+
+    const base = origin.replace(/\/$/, "");
+    let sent = 0;
+    for (const o of openings) {
+      const entry = waiting.find((e) => e.id === o.entryId);
+      if (!entry || !entry.email) continue;
+      const type = entry.typeId ? types.find((t) => t.id === entry.typeId) : null;
+      if (!type) continue; // need a sized service to build the slot
+      const endAt = new Date(Date.parse(o.startAt) + type.durationMin * 60000).toISOString();
+      const made = await createOfferForSlot(
+        { clinicianId: o.clinicianId, typeId: type.id, startAt: o.startAt, endAt, mode: type.mode, locationOrLink: "" },
+        [{ id: entry.id }],
+      );
+      if (!made) continue;
+      const clinician = getClinician(o.clinicianId);
+      const clinicianName = clinician?.name || "your clinician";
+      const claimUrl = `${base}/waitlist/claim/${made.tokens[0].token}`;
+      try {
+        await sendBrandedEmail(entry.email, "A time that fits your waitlist request is open", {
+          heading: "A time that fits just opened \u{1F389}",
+          greetingName: firstNameOf(entry.name),
+          intro: `You're on our waitlist for ${type.name} with ${clinicianName}. A time that matches your request is available, so we wanted to offer it to you first:`,
+          rows: [
+            { label: "Service", value: type.name },
+            { label: "Clinician", value: clinicianName },
+            { label: "When", value: caymanWhen(o.startAt) },
+          ],
+          buttons: [{ label: "Claim this time", url: claimUrl }],
+          note: "This time is open to everyone on the waitlist, so it goes to whoever claims it first. If it's already taken when you tap through, you'll stay on the list for the next opening.",
+          outro: "If this time doesn't suit you, no action is needed and you'll keep your place on the waitlist.",
+          replyTo: clinician?.email ? { name: clinicianName, email: clinician.email } : undefined,
+          log: { kind: "waitlist" },
+        });
+        await setWaitlistStatus(entry.id, "offered");
         sent++;
       } catch { /* skip a single failed send */ }
     }
