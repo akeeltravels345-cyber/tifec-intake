@@ -9,6 +9,7 @@ import { attachVideoAndCalendar, sendIntakeInvite, sendBookingConfirmation } fro
 import { portalToken } from "@/lib/portalAuth";
 import { addClients, clientInSystem, linkPartners } from "@/lib/clients";
 import { notifyClinician } from "@/lib/notifications";
+import { resolveDuration } from "@/lib/durationOptions";
 
 export const dynamic = "force-dynamic";
 
@@ -82,6 +83,10 @@ export async function POST(req: Request) {
   if (isFreeConsultName(type.name) && bookingClin && !offersFreeConsult(bookingClin)) {
     return NextResponse.json({ error: "That clinician does not offer the free consultation." }, { status: 400 });
   }
+  // The client may have chosen a longer session on a 60-min service (60 or 90);
+  // coerce to a length the service actually allows, else its default. Group
+  // sessions keep their fixed length (handled on their own path below).
+  const dur = resolveDuration(type, body.durationMin);
 
   // Don't auto-send intake to a returning client. We trust two signals, in order:
   //   1. The booking form's own question ("Have you completed an intake with us
@@ -150,7 +155,7 @@ export async function POST(req: Request) {
 
   // Re-check the slot is still free, so two people can't grab the same time.
   if (!isMonth) {
-    const free = await availableSlots(clinicianId, date, type.durationMin, Date.now(), type.bufferBeforeMin, type.bufferAfterMin);
+    const free = await availableSlots(clinicianId, date, dur, Date.now(), type.bufferBeforeMin, type.bufferAfterMin);
     if (!free.includes(minute)) return NextResponse.json({ error: "Sorry, that time was just taken. Please pick another." }, { status: 409 });
   }
 
@@ -223,16 +228,16 @@ export async function POST(req: Request) {
     notes: [phone ? `Phone: ${phone}` : "", clean(body.notes, 500)].filter(Boolean).join(" · "),
   };
 
-  const vidCtx = { clientName: name, email, phone, serviceName: type.name, durationMin: type.durationMin };
+  const vidCtx = { clientName: name, email, phone, serviceName: type.name, durationMin: dur };
   const booked: Appointment[] = [];
   const skippedWhen: string[] = [];
 
   // Book earliest-first so the confirmation's "first session" is the soonest.
   for (const s of [...toBook].sort((a, b) => (a.date === b.date ? a.minute - b.minute : a.date.localeCompare(b.date)))) {
-    const freeS = await availableSlots(clinicianId, s.date, type.durationMin, Date.now(), type.bufferBeforeMin, type.bufferAfterMin);
+    const freeS = await availableSlots(clinicianId, s.date, dur, Date.now(), type.bufferBeforeMin, type.bufferAfterMin);
     if (!freeS.includes(s.minute)) { skippedWhen.push(caymanWhen(utcFromCayMinutes(s.date, s.minute))); continue; }
     const sAt = utcFromCayMinutes(s.date, s.minute);
-    const eAt = utcFromCayMinutes(s.date, s.minute + type.durationMin);
+    const eAt = utcFromCayMinutes(s.date, s.minute + dur);
     let a = await createAppointment({ ...apptFields, seriesId, startAt: sAt, endAt: eAt } as never);
     a = await attachVideoAndCalendar(a, vidCtx);
     booked.push(a);

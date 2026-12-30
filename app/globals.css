@@ -4471,6 +4471,10 @@ body:has(.pt) .sitefoot { display: none; }
 .bk-monthseg { display: flex; width: 100%; }
 .bk-monthseg button { flex: 1; }
 .bk-monthhint { font-size: 12.5px; color: #6b7679; line-height: 1.45; margin: 10px 0 0; }
+.bk-durpick { margin-bottom: 14px; }
+.bk-durlbl { display: block; font-size: 13px; font-weight: 600; color: #6b7679; line-height: 1.4; margin-bottom: 8px; }
+.bk-durseg { display: flex; width: 100%; }
+.bk-durseg button { flex: 1; }
 .bk-daydot { position: absolute; top: -6px; right: -6px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 999px; background: var(--teal); color: #fff; font: 700 11px "Open Sans"; display: flex; align-items: center; justify-content: center; box-sizing: border-box; }
 .bk-day { position: relative; }
 .bk-picks { margin-top: 16px; border: 1px solid #dde7e5; border-radius: 14px; padding: 15px 16px; background: #f7fbfa; }

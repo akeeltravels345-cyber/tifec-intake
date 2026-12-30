@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { CLINICIANS, isPublicBookable, isBookableClinician, offersFreeConsult, isFreeConsultName } from "@/lib/clinicians";
 import { listAppointmentTypes, availableSlots, availableSlotsAny, groupSessionSlots, groupSessionSlotsAny } from "@/lib/scheduling";
 import { caymanHoliday } from "@/lib/caymanHolidays";
+import { resolveDuration } from "@/lib/durationOptions";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +29,9 @@ export async function GET(req: Request) {
 
   const isGroup = (type.capacity || 1) > 1;
   const freeConsult = isFreeConsultName(type.name);
+  // A 60-min service can also be booked at 90; honour the client's chosen length
+  // (falls back to the service default) so only times that fit are offered.
+  const dur = resolveDuration(type, p.get("dur"));
 
   if (clinicianId !== "any") {
     // A specific clinician may be private (Nick, reached by direct link).
@@ -40,7 +44,7 @@ export async function GET(req: Request) {
       const g = await groupSessionSlots(clinicianId, typeId, date);
       return NextResponse.json({ group: true, slots: g.map(({ minute, clinicianId, seatsLeft }) => ({ minute, clinicianId, seatsLeft })) });
     }
-    const mins = await availableSlots(clinicianId, date, type.durationMin, Date.now(), type.bufferBeforeMin, type.bufferAfterMin);
+    const mins = await availableSlots(clinicianId, date, dur, Date.now(), type.bufferBeforeMin, type.bufferAfterMin);
     return NextResponse.json({ slots: mins.map((minute) => ({ minute, clinicianId })) });
   }
   // "Any available" only ever draws from the public pool (never a private one),
@@ -50,5 +54,5 @@ export async function GET(req: Request) {
     const g = await groupSessionSlotsAny(ids, typeId, date);
     return NextResponse.json({ group: true, slots: g.map(({ minute, clinicianId, seatsLeft }) => ({ minute, clinicianId, seatsLeft })) });
   }
-  return NextResponse.json({ slots: await availableSlotsAny(ids, date, type.durationMin, Date.now(), type.bufferBeforeMin, type.bufferAfterMin) });
+  return NextResponse.json({ slots: await availableSlotsAny(ids, date, dur, Date.now(), type.bufferBeforeMin, type.bufferAfterMin) });
 }

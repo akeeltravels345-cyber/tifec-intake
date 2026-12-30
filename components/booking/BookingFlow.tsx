@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { durationChoices } from "@/lib/durationOptions";
 
 type Mode = "in_person" | "virtual" | "either";
 type QKind = "text" | "textarea" | "select" | "checkbox";
@@ -54,6 +55,9 @@ export default function BookingFlow({ practiceName, types, clinicians, insurers,
   const deepClin = initialClinician && clinicians.some((c) => c.id === initialClinician) ? initialClinician : "";
   const [step, setStep] = useState<Step>(deepType ? (deepClin ? "time" : "clinician") : "service");
   const [type, setType] = useState<Type | null>(deepType);
+  // Chosen session length. A 60-min service also offers 90; otherwise this is
+  // just the service's own length. Set whenever a service is picked.
+  const [durMin, setDurMin] = useState<number>(deepType ? deepType.durationMin : 0);
   const [clin, setClin] = useState<string>(deepClin || "any"); // "any" or id
   const [date, setDate] = useState<string>("");
   const [slot, setSlot] = useState<Slot | null>(null);
@@ -119,7 +123,7 @@ export default function BookingFlow({ practiceName, types, clinicians, insurers,
   const svcModes = (s: Service) => [s.variants.in_person && "in_person", s.variants.virtual && "virtual"].filter(Boolean) as BookMode[];
   function pickService(s: Service) {
     const def = svcDefault(s);
-    setGroup(s); setType(def); setChosenMode(def.mode === "virtual" ? "virtual" : "in_person"); setStep("clinician");
+    setGroup(s); setType(def); setDurMin(def.durationMin); setChosenMode(def.mode === "virtual" ? "virtual" : "in_person"); setStep("clinician");
   }
   function selectMode(m: BookMode) {
     if (!group?.variants[m]) return;
@@ -191,9 +195,9 @@ export default function BookingFlow({ practiceName, types, clinicians, insurers,
   useEffect(() => {
     if (step !== "time" || !type || !date) return;
     setLoading(true); setSlots([]); setSlot(null); setClosed("");
-    const q = new URLSearchParams({ preview, typeId: type.id, clinicianId: clin, date });
+    const q = new URLSearchParams({ preview, typeId: type.id, clinicianId: clin, date, dur: String(durMin || type.durationMin) });
     fetch(`/api/book/slots?${q}`).then((r) => r.json()).then((d) => { setSlots(d.slots || []); setClosed(d.closed || ""); }).catch(() => setSlots([])).finally(() => setLoading(false));
-  }, [step, type, date, clin, preview]);
+  }, [step, type, date, clin, preview, durMin]);
 
   // Month picks belong to one clinician + service; clear them if either changes,
   // or if the client switches to "any available" (month booking needs a specific clinician).
@@ -251,7 +255,7 @@ export default function BookingFlow({ practiceName, types, clinicians, insurers,
     const res = await fetch("/api/book/create", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ preview, typeId: type.id, clinicianId, ...details, partnerName: partner.name, partnerEmail: partner.email, insurancePath: details.path, mode: chosenMode, firstVisit: firstVisit === "yes", returning: firstVisit === "no", answers,
-        heardFrom: firstVisit === "yes" ? heardFrom : "", referralChannel,
+        heardFrom: firstVisit === "yes" ? heardFrom : "", referralChannel, durationMin: durMin || type.durationMin,
         ...(month ? { sessions: picks.map((p) => ({ date: p.date, minute: p.minute })) } : { date, minute: slot!.minute }) }),
     });
     const data = await res.json().catch(() => ({}));
@@ -337,7 +341,7 @@ export default function BookingFlow({ practiceName, types, clinicians, insurers,
                         <span className="bk-cardmain">
                           <span className="bk-cardname">{s.baseName}</span>
                           {def.description && <span className="bk-carddesc">{def.description}</span>}
-                          <span className="bk-cardmeta">{def.durationMin} min · {modeText}{def.price > 0 ? ` · ${money(def.price)}` : ""}</span>
+                          <span className="bk-cardmeta">{durationChoices(def).join(" or ")} min · {modeText}{def.price > 0 ? ` · ${money(def.price)}` : ""}</span>
                         </span>
                         <span className="bk-chev">→</span>
                       </button>
@@ -390,6 +394,19 @@ export default function BookingFlow({ practiceName, types, clinicians, insurers,
                     <span className="bk-modesub">Secure video from anywhere</span>
                     <span className="bk-modeavail">Available</span>
                   </button>
+                </div>
+              </div>
+            )}
+            {type && durationChoices(type).length > 1 && (
+              <div className="bk-durpick">
+                <span className="bk-durlbl">How long would you like your session?</span>
+                <div className="bk-seg bk-durseg">
+                  {durationChoices(type).map((d) => (
+                    <button key={d} type="button" className={durMin === d ? "on" : ""} aria-pressed={durMin === d}
+                      onClick={() => { if (durMin === d) return; setDurMin(d); setSlot(null); setPicks([]); }}>
+                      {d} min
+                    </button>
+                  ))}
                 </div>
               </div>
             )}
@@ -591,7 +608,7 @@ export default function BookingFlow({ practiceName, types, clinicians, insurers,
               {monthMode && picks.length > 0
                 ? <Row k="Sessions" v={`${picks.length} this month`} />
                 : <Row k="When" v={`${fmtDay(utcFromCay(date, slot!.minute))} · ${fmtTime(utcFromCay(date, slot!.minute))}`} />}
-              <Row k="Length" v={`${type.durationMin} min · ${MODE_LABEL[type.mode]}`} />
+              <Row k="Length" v={`${durMin || type.durationMin} min · ${MODE_LABEL[type.mode]}`} />
               <Row k="You" v={`${details.name}${details.email ? " · " + details.email : ""}`} />
               {type.price > 0 && <Row k="Payment" v={details.path === "insurance" ? `Insurance${details.insurerId ? " · " + (insurers.find((i) => i.id === details.insurerId)?.name || "") : ""}` : "Self-pay"} />}
               {type.price > 0 && <Row k="Fee" v={monthMode && picks.length > 0 ? `${money(type.price)} × ${picks.length} = ${money(type.price * picks.length)}` : money(type.price)} strong />}
