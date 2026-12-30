@@ -439,6 +439,16 @@ export const isBookableClinician = (c: Clinician): boolean => isPublicBookable(c
 /** The public list for the booking picker. */
 export const publicBookableClinicians = (): Clinician[] => CLINICIANS.filter(isPublicBookable);
 
+/** The free introductory consultation is offered by the clinical leads only, not
+ *  by every bookable clinician. These ids are kept off the free-consult clinician
+ *  picker AND out of its "any available" pool, so they are never offered or
+ *  auto-matched for a consult (ordinary paid services are unaffected). */
+const NO_FREE_CONSULT_IDS = new Set<string>(["joan-latty", "sofia-hamilton"]);
+/** True if this clinician takes the free introductory consultation. */
+export const offersFreeConsult = (c: Clinician): boolean => !NO_FREE_CONSULT_IDS.has(c.id);
+/** True if an appointment type's name is the free introductory consultation. */
+export const isFreeConsultName = (name: string): boolean => /free\s*online\s*consult/i.test(name || "");
+
 /** The system/builder administrator (contact === "admin", e.g. Akeel) — the
  *  only admin who gets the developer/system tools (data cleanup, email log,
  *  /admin oversight, notice moderation). The practice owner also carries

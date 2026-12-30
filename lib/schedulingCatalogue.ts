@@ -33,11 +33,11 @@ const PARENT_CHILD_DESC =
   "We extend consultations to parents/guardians, addressing concerns related to their child's behavior, social interactions, and academic development. These consultations are designed to foster collaboration between home and school, with the overarching aim of benefiting the learner by aligning efforts and strategies.";
 
 const FREE_CONSULT_DESC =
-  "This appointment is a chance to meet with one of our licensed professionals, explore whether therapy is the right fit for you, ask any questions, and receive a pricing quote based on your insurance.\n\nYou will receive an email confirming your appointment and providing you with a zoom link for your consultation. If you would like to request an in-person appointment, please email us at: Tifecscheduling@gmail.com";
+  "This is a free 15-minute consultation to learn about your needs and show you how we can help. It is a friendly introductory chat to see if we are a good fit, not a psychology or therapy session. We will answer your questions and give you a pricing quote based on your insurance.\n\nYou will receive an email confirming your appointment with a Zoom link for the consultation. To request an in-person appointment instead, please email us at: Tifecscheduling@gmail.com";
 
 export const STANDARD_CATALOGUE: CatalogueItem[] = [
   // ---- Free Online Consultation ----
-  { category: "Free Online Consultation", name: "Free Online Consultation", durationMin: 20, mode: "virtual", description: FREE_CONSULT_DESC },
+  { category: "Free Online Consultation", name: "Free Online Consultation", durationMin: 15, mode: "virtual", description: FREE_CONSULT_DESC },
 
   // ---- Mental Health Care ----
   { category: "Mental Health Care", name: "Mental Health Care - In Person", durationMin: 60, mode: "in_person" },

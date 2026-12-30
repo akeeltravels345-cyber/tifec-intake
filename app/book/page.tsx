@@ -1,4 +1,4 @@
-import { CLINICIANS, publicBookableClinicians, isBookableClinician } from "@/lib/clinicians";
+import { CLINICIANS, publicBookableClinicians, isBookableClinician, offersFreeConsult } from "@/lib/clinicians";
 import { listAppointmentTypes, getSchedulingSettings } from "@/lib/scheduling";
 import { listInsurers, getPracticeConfig } from "@/lib/billing";
 import BookingFlow from "@/components/booking/BookingFlow";
@@ -30,7 +30,7 @@ export default async function BookPage({ searchParams }: { searchParams: Promise
         id: t.id, name: t.name, category: t.category, description: t.description, durationMin: t.durationMin, price: t.price,
         mode: t.mode, color: t.color, capacity: t.capacity, hasIntake: !!t.intakeFormKey, newClientIntakeOnly: t.newClientIntakeOnly, questions: t.questions,
       }))}
-      clinicians={bookable.map((c) => ({ id: c.id, name: c.name, credentials: c.credentials, photo: c.photo }))}
+      clinicians={bookable.map((c) => ({ id: c.id, name: c.name, credentials: c.credentials, photo: c.photo, freeConsult: offersFreeConsult(c) }))}
       insurers={insurers.map((i) => ({ id: i.id, name: i.name }))}
       preview={PREVIEW}
       initialTypeId={sp.type}

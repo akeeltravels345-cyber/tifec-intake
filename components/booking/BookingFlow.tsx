@@ -6,7 +6,10 @@ type Mode = "in_person" | "virtual" | "either";
 type QKind = "text" | "textarea" | "select" | "checkbox";
 interface BookingQuestion { id: string; label: string; kind: QKind; required: boolean; options: string[]; }
 interface Type { id: string; name: string; category: string; description: string; durationMin: number; price: number; mode: Mode; color: string; capacity: number; hasIntake: boolean; newClientIntakeOnly: boolean; questions: BookingQuestion[]; }
-interface Clin { id: string; name: string; credentials: string; photo?: string; }
+interface Clin { id: string; name: string; credentials: string; photo?: string; freeConsult?: boolean; }
+
+// The free introductory consultation is offered by the clinical leads only.
+const isFreeConsultName = (name?: string | null) => /free\s*online\s*consult/i.test(name || "");
 interface Insurer { id: string; name: string; }
 interface Slot { minute: number; clinicianId: string; seatsLeft?: number; }
 type Step = "service" | "clinician" | "time" | "details" | "confirm" | "done" | "waitlist" | "waitlisted";
@@ -356,7 +359,7 @@ export default function BookingFlow({ practiceName, types, clinicians, insurers,
                 <span className="bk-cardmain"><span className="bk-cardname">Any available</span><span className="bk-cardmeta">First open time with any clinician</span></span>
                 <span className="bk-chev">→</span>
               </button>
-              {clinicians.map((c) => (
+              {clinicians.filter((c) => !isFreeConsultName(type?.name) || c.freeConsult !== false).map((c) => (
                 <button key={c.id} className="bk-card" onClick={() => { setClin(c.id); setStep("time"); }}>
                   <span className="bk-avatar">{c.photo ? <img className="bk-avatar-img" src={c.photo} alt="" /> : initials(c.name)}</span>
                   <span className="bk-cardmain"><span className="bk-cardname">{c.name}</span><span className="bk-cardmeta">{c.credentials.split("·")[0].trim()}</span></span>

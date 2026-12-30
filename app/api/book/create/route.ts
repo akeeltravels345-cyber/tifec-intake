@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { randomBytes } from "crypto";
-import { CLINICIANS, getClinician, isBookableClinician } from "@/lib/clinicians";
+import { CLINICIANS, getClinician, isBookableClinician, offersFreeConsult, isFreeConsultName } from "@/lib/clinicians";
 import { listAppointmentTypes, availableSlots, createAppointment, utcFromCayMinutes, findGroupSession, joinGroupSession, hasEarlierAppointment, type Appointment, type QuestionAnswer } from "@/lib/scheduling";
 import { assessClientIntake, intakeLinkPath, formShortLabel, isCoupleService } from "@/lib/intakeRouting";
 import { caymanHoliday } from "@/lib/caymanHolidays";
@@ -76,6 +76,12 @@ export async function POST(req: Request) {
   const type = (await listAppointmentTypes()).find((t) => t.id === typeId && t.active);
   if (!type) return NextResponse.json({ error: "That service is unavailable." }, { status: 404 });
   if (!canBook(clinicianId)) return NextResponse.json({ error: "That clinician is unavailable." }, { status: 404 });
+  // The free consult is offered by the clinical leads only — refuse a booking of
+  // it with a clinician who doesn't take it (defends direct links / stale forms).
+  const bookingClin = getClinician(clinicianId);
+  if (isFreeConsultName(type.name) && bookingClin && !offersFreeConsult(bookingClin)) {
+    return NextResponse.json({ error: "That clinician does not offer the free consultation." }, { status: 400 });
+  }
 
   // Don't auto-send intake to a returning client. We trust two signals, in order:
   //   1. The booking form's own question ("Have you completed an intake with us
