@@ -39,7 +39,7 @@ export default async function ClinicianDetail({ params, searchParams }: { params
 
   const [all, insurers, settings, cfg, myClients, cptCodes] = await Promise.all([listSessions({ clinicianId: id }), listInsurers(), getClinicianSettings(id), getPracticeConfig(), listClients(id), listCptCodes()]);
   const c = computeClinicianMonth(all, settings, year, month, cfg.billerCommissionPct);
-  // Referrals that need attention: expired, or expiring within 30 days. Only
+  // Referrals that need attention: expired, or expiring within 8 weeks. Only
   // insurance clients actually need a referral, so self-pay clients that happen
   // to carry a stray referral date are not flagged.
   const todayISO = caymanToday();

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getCurrentClinician } from "@/lib/auth";
 import { insertSession, listExternalClinicians, isExternalId } from "@/lib/billing";
 import { billingRoleOf, isBiller } from "@/lib/billingRole";
-import { resolveClient, type ClientProfile } from "@/lib/clients";
+import { resolveClient, getClient, setClientDiagnoses, type ClientProfile } from "@/lib/clients";
 import { getAppointment, updateAppointment } from "@/lib/scheduling";
 import { logChange } from "@/lib/db";
 
@@ -62,6 +62,19 @@ export async function POST(req: Request) {
   const dob = /^\d{4}-\d{2}-\d{2}$/.test(String(body.dob ?? "")) ? String(body.dob) : undefined;
   const profile: ClientProfile = dob ? { dob } : {};
   const clientId = await resolveClient(clinicianId, { first: clientFirst, last: clientLast, insurerId, profile });
+
+  // A diagnosis entered when logging a NEW client (the form only sends it then):
+  // record it on the client with the audited setter. Only when none is on file, so
+  // a name that happens to match an existing record is never overwritten.
+  const dxCodes = Array.isArray(body.diagnosis)
+    ? [...new Set((body.diagnosis as unknown[]).map((d) => String(d).trim().toUpperCase()).filter(Boolean))]
+    : [];
+  if (dxCodes.length) {
+    const existing = await getClient(clientId);
+    if (existing && !(existing.profile.diagnosis?.length)) {
+      await setClientDiagnoses(clientId, dxCodes, me.id, me.name).catch(() => {});
+    }
+  }
 
   const session = await insertSession({
     clinicianId,

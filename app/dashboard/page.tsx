@@ -11,6 +11,7 @@ import { templateLabel } from "@/lib/forms";
 import ShareLink from "@/components/ShareLink";
 import CoupleLink from "@/components/CoupleLink";
 import ScreeningShare from "@/components/ScreeningShare";
+import FormsEmailPanel from "@/components/dashboard/FormsEmailPanel";
 import DashboardShell, { type DashItem } from "@/components/DashboardShell";
 import { LEVEL2_MEASURES } from "@/lib/level2";
 import FormIcon from "@/components/FormIcon";
@@ -199,6 +200,7 @@ export default async function Dashboard() {
 
   const formsSlot = (
     <>
+      <FormsEmailPanel forms={me.forms.map((k) => ({ key: k, label: templateLabel(k as never) }))} />
       {group("Intake forms", "A client's first paperwork - Informed Consent is included automatically.", intakeForms, true)}
       {group(
         "Screening measures (Level 1)",

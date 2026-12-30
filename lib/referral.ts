@@ -19,13 +19,20 @@ function dayDiff(aISO: string, bISO: string): number | null {
   return Math.round((b - a) / 86400000);
 }
 
-/** Classify a referral's validity as of `todayISO`. "expiring" = within 30 days. */
+// Renewal warning window: a referral flags for renewal once it is within this many
+// days of its end date, so staff can ask the client to renew in good time. 8 weeks
+// gives enough runway to get a new authorization before billing is affected. This is
+// a WARNING threshold only; whether a charge actually pays is decided separately by
+// chargeAfterReferral (the end date itself), so widening this never blocks billing.
+export const REFERRAL_RENEWAL_WINDOW_DAYS = 56; // 8 weeks
+
+/** Classify a referral's validity as of `todayISO`. "expiring" = within 8 weeks. */
 export function referralStatus(endDate: string | undefined, todayISO: string): ReferralStatus {
   if (!endDate) return { state: "none", daysLeft: null };
   const days = dayDiff(todayISO, endDate);
   if (days === null) return { state: "none", daysLeft: null };
   if (days < 0) return { state: "expired", daysLeft: days };
-  if (days <= 30) return { state: "expiring", daysLeft: days };
+  if (days <= REFERRAL_RENEWAL_WINDOW_DAYS) return { state: "expiring", daysLeft: days };
   return { state: "valid", daysLeft: days };
 }
 
