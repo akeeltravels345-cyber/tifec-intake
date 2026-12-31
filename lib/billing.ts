@@ -9,6 +9,7 @@ import fs from "fs";
 import path from "path";
 import { encrypt, decrypt, randomId } from "./crypto";
 import { collapseUnits, codeSummary } from "./cptUnits";
+import { collectedAtVisit, insuranceCash } from "./billingCalc";
 
 export type CopayType = "none" | "fixed" | "percentage";
 
@@ -841,6 +842,47 @@ export async function getSession(id: string): Promise<BillingSession | null> {
   const all = await loadStored();
   const s = all.find((x) => x.id === id);
   return s ? decryptSession(s) : null;
+}
+
+/** Lightweight billing-lifecycle flags for a set of session ids — billed (claim
+ *  submitted) and collected (any cash in). Used by the calendar badges, which run
+ *  on every week load: this skips the CPT join, the side-queries and client
+ *  decryption that listSessions() does, fetching only the money columns for just
+ *  the ids asked for. */
+export async function sessionBillingFlags(ids: string[]): Promise<Map<string, { billed: boolean; collected: boolean }>> {
+  const out = new Map<string, { billed: boolean; collected: boolean }>();
+  const wanted = Array.from(new Set(ids.filter(Boolean)));
+  if (!wanted.length) return out;
+  // Minimal shape carrying only the fields collectedAtVisit/insuranceCash read.
+  type Row = { id: string; insurerId: string | null; selfPayStatus?: SelfPayStatus; totalCost: number; copayCollected: number; copayDue?: number; billedDate: string | null; insurancePaid: boolean; insuranceDisposition?: InsuranceDisposition; insuranceCollected?: number | null };
+  let rows: Row[] = [];
+  if (usePostgres) {
+    const sql = await pg();
+    const map = (r: Record<string, unknown>): Row => ({
+      id: r.id as string, insurerId: (r.insurer_id as string) ?? null, selfPayStatus: asSelfPayStatus(r.self_pay_status),
+      totalCost: num(r.total_cost), copayCollected: num(r.copay_collected), copayDue: r.copay_due == null ? undefined : num(r.copay_due),
+      billedDate: r.billed_date ? String(r.billed_date).slice(0, 10) : null, insurancePaid: !!r.insurance_paid,
+      insuranceDisposition: (r.insurance_disposition === "writeoff" || r.insurance_disposition === "writedown" ? r.insurance_disposition : null) as InsuranceDisposition,
+      insuranceCollected: r.insurance_collected == null ? null : num(r.insurance_collected),
+    });
+    try {
+      rows = ((await sql`SELECT id, insurer_id, self_pay_status, total_cost, copay_collected, copay_due, billed_date::text AS billed_date, insurance_paid, insurance_disposition, insurance_collected FROM billing_sessions WHERE id = ANY(${wanted})`) as Record<string, unknown>[]).map(map);
+    } catch {
+      // Optional columns (self_pay_status / insurance_*) may not be migrated yet.
+      rows = ((await sql`SELECT id, insurer_id, total_cost, copay_collected, copay_due, billed_date::text AS billed_date, insurance_paid FROM billing_sessions WHERE id = ANY(${wanted})`) as Record<string, unknown>[]).map(map);
+    }
+  } else {
+    const want = new Set(wanted);
+    rows = readJson<StoredSession[]>(SESS_FILE, []).filter((s) => want.has(s.id)).map((s) => ({
+      id: s.id, insurerId: s.insurerId ?? null, selfPayStatus: s.selfPayStatus, totalCost: num(s.totalCost), copayCollected: num(s.copayCollected),
+      copayDue: s.copayDue, billedDate: s.billedDate ?? null, insurancePaid: !!s.insurancePaid, insuranceDisposition: s.insuranceDisposition ?? null, insuranceCollected: s.insuranceCollected ?? null,
+    }));
+  }
+  for (const r of rows) {
+    const s = r as unknown as BillingSession;
+    out.set(r.id, { billed: !!r.billedDate, collected: collectedAtVisit(s) > 0 || insuranceCash(s) > 0 });
+  }
+  return out;
 }
 
 /** Count sessions per client id (for the duplicate-merge review). */
