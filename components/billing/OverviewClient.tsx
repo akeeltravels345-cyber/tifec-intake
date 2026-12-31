@@ -243,6 +243,7 @@ export default function OverviewClient({ data }: { data: OverviewData }) {
           </div>
           <TrendChart pts={data.trend} />
           <div className="xr">{data.trend.map((p) => <span key={p.label}>{p.label}</span>)}</div>
+          <Link href="/billing/collections" className="bo-seclink" style={{ display: "inline-block", marginTop: 10 }}>Co-pay + self-pay by month →</Link>
         </div>
       </div>
 

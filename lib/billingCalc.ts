@@ -156,6 +156,26 @@ export function collectedInMonthSince(sessions: BillingSession[], year: number, 
   return round2(total);
 }
 
+/** Client-paid cash (NOT insurance) collected in a month, split into insured
+ *  co-pays and self-pay. `copay + selfPay` equals computeClinicianMonth's
+ *  `copayThisMonth` and the business overview's `copays`, so the figures
+ *  reconcile. Session-additive, so it needs no per-clinician settings. */
+export interface ClientCollected { copay: number; selfPay: number; total: number }
+export function clientCollectedInMonth(sessions: BillingSession[], year: number, month: number): ClientCollected {
+  let copay = 0;
+  let selfPay = 0;
+  for (const s of sessions) {
+    if (s.insurerId) {
+      if ((s.copayCollected || 0) > 0 && inMonth(s.copayPaidDate || s.dateOfService, year, month)) copay += round2(s.copayCollected || 0);
+    } else if (inMonth(s.paidDate || s.dateOfService, year, month)) {
+      selfPay += collectedAtVisit(s);
+    }
+  }
+  copay = round2(copay);
+  selfPay = round2(selfPay);
+  return { copay, selfPay, total: round2(copay + selfPay) };
+}
+
 // One insurance payment that landed this month, tagged by whether it paid for a
 // visit in this month or an earlier one. Names are resolved in the UI layer.
 export interface InsuranceCollectedItem {
