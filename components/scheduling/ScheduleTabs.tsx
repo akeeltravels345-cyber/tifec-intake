@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { isSystemAdmin, type Clinician } from "@/lib/clinicians";
+import { runsPeers } from "@/lib/peers";
 import { listWaitlist } from "@/lib/scheduling";
 import { listIntakeGaps } from "@/lib/intakeReminders";
 
@@ -7,7 +8,7 @@ import { listIntakeGaps } from "@/lib/intakeReminders";
 // "← Back to my agenda" links and the calendar's "More" menu entries, so every
 // scheduling screen is one click from every other. Manager-only tabs (Services,
 // Waitlist, Settings) follow the same rule as those pages' own guards.
-export type ScheduleTab = "calendar" | "availability" | "services" | "waitlist" | "intake" | "insights" | "settings";
+export type ScheduleTab = "calendar" | "availability" | "programs" | "services" | "waitlist" | "intake" | "insights" | "settings";
 
 export default async function ScheduleTabs({
   me,
@@ -35,6 +36,7 @@ export default async function ScheduleTabs({
   const tabs: { key: ScheduleTab; label: string; href: string; badge?: number; show: boolean }[] = [
     { key: "calendar", label: "Calendar", href: "/schedule", show: true },
     { key: "availability", label: "Availability", href: "/schedule/hours", show: true },
+    { key: "programs", label: "PEERS", href: "/schedule/programs", show: all || runsPeers(me) },
     { key: "services", label: "Services", href: "/scheduling/types", show: manages },
     { key: "waitlist", label: "Waitlist", href: "/scheduling/waitlist", badge: waiting, show: manages },
     { key: "intake", label: "Intake forms", href: "/schedule/intake", badge: gaps.length, show: true },

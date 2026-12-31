@@ -24,3 +24,16 @@ export function isAdultPeersService(name: string): boolean {
 export function isMinorPeersService(name: string): boolean {
   return isPeersService(name) && !isAdultPeersService(name);
 }
+
+/** Does this person run PEERS groups (so they manage PEERS enrollment)? True
+ *  when the PEERS intake is among their forms — i.e. Sofia. Managers who oversee
+ *  the whole practice also get access; that is decided alongside this at the
+ *  call site (seesAll || runsPeers). */
+export function runsPeers(c: { forms?: readonly string[] } | null | undefined): boolean {
+  return !!c?.forms?.includes("peers-intake");
+}
+
+/** A PEERS program is a PEERS group type with more than one seat. */
+export function isPeersProgram(t: { name?: string; capacity?: number } | null | undefined): boolean {
+  return !!t && isPeersService(t.name || "") && (t.capacity || 1) > 1;
+}

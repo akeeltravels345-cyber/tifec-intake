@@ -14,6 +14,7 @@ import { createVideoLink, cancelVideoLink, hasGoogleConnection, upsertGoogleEven
 import { sendBookingConfirmation, sendIntakeInvite } from "@/lib/bookingCore";
 import { assessClientIntake, intakeLinkPath, formShortLabel } from "@/lib/intakeRouting";
 import { clientInSystem, findClientByName } from "@/lib/clients";
+import { seedSessionFromEnrollment } from "@/lib/peersPrograms";
 import { notifyClinician } from "@/lib/notifications";
 import { caymanWhen } from "@/lib/caymanTime";
 import { portalToken } from "@/lib/portalAuth";
@@ -230,7 +231,10 @@ export async function POST(req: Request) {
       const origin = (process.env.APP_URL || new URL(req.url).origin).replace(/\/$/, "");
       if (everyDays > 0 && count > 1) {
         const { created, skipped } = await createRecurring(base as never, everyDays, count);
-        const withVideo = await Promise.all(created.map((a) => attachVideo(a)));
+        // PEERS group: seed each new weekly session from the program's enrolled
+        // students, so enrolling once carries across the whole series.
+        const seeded = await Promise.all(created.map((a) => seedSessionFromEnrollment(a)));
+        const withVideo = await Promise.all(seeded.map((a) => attachVideo(a)));
         // One confirmation covering the WHOLE series, so the client sees every
         // session (not just the first) and gets a recurring calendar invite.
         if (notify && withVideo[0]) {
@@ -244,7 +248,7 @@ export async function POST(req: Request) {
         if (withVideo[0]) await notifyClinicianOfAppt(withVideo[0], "booking", me.id);
         return NextResponse.json({ ok: true, appointment: withVideo[0], count: withVideo.length, skipped: skipped.length });
       }
-      const appt = await attachVideo(await createAppointment(base as never));
+      const appt = await attachVideo(await seedSessionFromEnrollment(await createAppointment(base as never)));
       let intakeSent: string[] = [];
       if (notify) { try { intakeSent = await notifyClientOfBooking(appt, origin); } catch (e) { console.error("staff booking email failed", e); } }
       await notifyClinicianOfAppt(appt, "booking", me.id);
