@@ -5,8 +5,9 @@
 // scheduling writes into billing, so it is gated and idempotent.
 // =============================================================================
 
-import { insertSession } from "./billing";
-import { getAppointment, updateAppointment, listAppointmentTypes, getSchedulingSettings } from "./scheduling";
+import { insertSession, listSessions } from "./billing";
+import { collectedAtVisit, insuranceCash } from "./billingCalc";
+import { getAppointment, updateAppointment, listAppointmentTypes, getSchedulingSettings, type Appointment } from "./scheduling";
 
 const CAY = 5; // Cayman UTC-5
 const cayDate = (iso: string) => new Date(Date.parse(iso) - CAY * 3600e3).toISOString().slice(0, 10);
@@ -41,4 +42,22 @@ export async function maybeBridgeSeen(appointmentId: string): Promise<string | n
   });
   await updateAppointment(a.id, { billingSessionId: session.id } as never);
   return session.id;
+}
+
+/** Attach the derived `billed` / `collected` flags to a batch of appointments by
+ *  joining each one's billingSessionId to its billing session. Mutates in place
+ *  and returns the same array. Appointments without a linked session are left as
+ *  logged=false (no billingSessionId) and untouched. Loads sessions once. */
+export async function withBillingFlags(appts: Appointment[]): Promise<Appointment[]> {
+  if (!appts.some((a) => a.billingSessionId)) return appts;
+  const sessions = await listSessions().catch(() => []);
+  const byId = new Map(sessions.map((s) => [s.id, s]));
+  for (const a of appts) {
+    if (!a.billingSessionId) continue;
+    const s = byId.get(a.billingSessionId);
+    if (!s) continue;
+    a.billed = !!s.billedDate;
+    a.collected = collectedAtVisit(s) > 0 || insuranceCash(s) > 0;
+  }
+  return appts;
 }

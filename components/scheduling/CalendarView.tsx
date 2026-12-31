@@ -61,6 +61,33 @@ function ToolIcon({ name }: { name: string }) {
   return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{TOOL_ICONS[name]}</svg>;
 }
 
+// Status glyphs shown top-right of an appointment card. Inline SVG + inline
+// styles so the feature is fully self-contained (no shared CSS dependency).
+const BADGE_ICONS: Record<string, React.ReactNode> = {
+  intake: <><path d="M12 9v4" /><path d="M12 17h.01" /><path d="M10.3 3.9L2 18a2 2 0 0 0 1.7 3h16.6A2 2 0 0 0 22 18L13.7 3.9a2 2 0 0 0-3.4 0z" /></>, // warning triangle
+  logged: <><rect x="4" y="4" width="16" height="16" rx="2" /><path d="M8.5 12.5l2.5 2.5 4.5-5" /></>,          // logged / seen (box-check)
+  billed: <><line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" /></>,            // billed / submitted (paper plane)
+  collected: <><line x1="12" y1="1.5" x2="12" y2="22.5" /><path d="M17 5.5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" /></>, // collected (dollar)
+};
+function ApptBadges({ a }: { a: Appointment }) {
+  const items: { key: string; title: string; color: string }[] = [];
+  if (a.intakeStatus === "pending") items.push({ key: "intake", title: "Intake missing", color: "#b45309" });
+  if (a.billingSessionId) items.push({ key: "logged", title: "Logged", color: "#475569" });
+  if (a.billed) items.push({ key: "billed", title: "Billed", color: "#2563eb" });
+  if (a.collected) items.push({ key: "collected", title: "Collected", color: "#15803d" });
+  if (!items.length) return null;
+  return (
+    <div style={{ position: "absolute", top: 3, right: 4, display: "flex", gap: 2, zIndex: 2 }}>
+      {items.map((b) => (
+        <span key={b.key} title={b.title} aria-label={b.title}
+          style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: 15, height: 15, borderRadius: 999, background: "rgba(255,255,255,0.92)", boxShadow: "0 1px 2px rgba(0,0,0,0.18)" }}>
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke={b.color} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{BADGE_ICONS[b.key]}</svg>
+        </span>
+      ))}
+    </div>
+  );
+}
+
 // ---- date helpers (Cayman = fixed UTC-5) ----
 const pad = (n: number) => String(n).padStart(2, "0");
 const partsOf = (dateStr: string) => dateStr.split("-").map((x) => parseInt(x, 10));
@@ -755,8 +782,8 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
                           </>
                         ) : (
                           <>
-                            {a.intakeStatus === "pending" && <span className="cal-intake" title="Intake outstanding" />}
-                            <div className="cal-appt-n"><b>{a.clientName || "Appointment"}</b></div>
+                            <ApptBadges a={a} />
+                            <div className="cal-appt-n" style={(a.intakeStatus === "pending" || a.billingSessionId || a.billed || a.collected) ? { paddingRight: 36 } : undefined}><b>{a.clientName || "Appointment"}</b></div>
                             <div className="cal-appt-type">{cleanTypeName(t?.name) || service || "Appointment"}</div>
                             <div className="cal-appt-sub">{CAL_MODE_LABEL[a.mode]}</div>
                             <div className="cal-appt-m">{a.seriesId ? "↻ " : ""}{timeRange}{who === "all" ? ` · ${clinName(a.clinicianId).split(" ").slice(-1)}` : ""}</div>
