@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getCurrentClinician } from "@/lib/auth";
 import { sendBrandedEmail } from "@/lib/email";
 import { templateLabel, type FormTemplateKey } from "@/lib/forms";
-import { findClientIdByEmail } from "@/lib/clients";
+import { findClientIdByEmail, getClient } from "@/lib/clients";
 
 export const dynamic = "force-dynamic";
 
@@ -34,8 +34,21 @@ export async function POST(req: Request) {
   const origin = (process.env.APP_URL || new URL(req.url).origin).replace(/\/$/, "");
   const buttons = forms.map((k) => ({ label: `Open your ${templateLabel(k)}`, url: `${origin}/intake?clinician=${me.id}&form=${k}` }));
 
+  // Link the email to a client record so it lands in their "Emails sent" history.
+  // Prefer the exact client the clinician picked from the name typeahead (checked
+  // against the recipient address so it can't be pointed at an unrelated record);
+  // this resolves siblings/guardians who share one email. Otherwise fall back to
+  // matching the recipient address.
   let clientId: string | null = null;
-  try { clientId = await findClientIdByEmail(email); } catch { clientId = null; }
+  try {
+    const asked = String(body.clientId || "").trim();
+    if (asked) {
+      const c = await getClient(asked);
+      const emails = [c?.profile.email, c?.profile.guardian?.email].map((e) => (e || "").trim().toLowerCase());
+      if (c && emails.includes(email.toLowerCase())) clientId = asked;
+    }
+    if (!clientId) clientId = await findClientIdByEmail(email);
+  } catch { clientId = null; }
 
   const res = await sendBrandedEmail(email, "Your forms from The Institute for Essential Care", {
     heading: forms.length > 1 ? "A few forms to complete" : "A form to complete",

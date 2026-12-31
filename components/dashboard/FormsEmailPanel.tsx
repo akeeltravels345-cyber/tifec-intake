@@ -1,8 +1,9 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 type FormOpt = { key: string; label: string };
+type DirEntry = { id: string; name: string; email: string; phone: string };
 
 // Which section of the Forms page a form key belongs to, mirroring the grouping
 // used for the cards below so the picker reads the same way.
@@ -33,11 +34,26 @@ export default function FormsEmailPanel({ forms }: { forms: FormOpt[] }) {
   const [q, setQ] = useState("");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
+  const [clientId, setClientId] = useState<string | null>(null);
+  const [dir, setDir] = useState<DirEntry[]>([]);
+  const [nameFocus, setNameFocus] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
+  // Load the clinician's client directory once, so the name field can offer
+  // existing clients as you type (and fill their email + link the record).
+  useEffect(() => {
+    fetch("/api/scheduling/clients").then((r) => (r.ok ? r.json() : { clients: [] }))
+      .then((d) => setDir(Array.isArray(d.clients) ? d.clients : [])).catch(() => {});
+  }, []);
+
   const selected = forms.filter((f) => picked[f.key]).map((f) => f.key);
   const count = selected.length;
+
+  const nq = name.trim().toLowerCase();
+  const nameMatches = nameFocus && nq.length >= 2 && !clientId
+    ? dir.filter((c) => c.name.toLowerCase().includes(nq) || c.email.toLowerCase().includes(nq)).slice(0, 6)
+    : [];
 
   // Forms grouped into the page's own categories, filtered by the search box.
   const groups = useMemo(() => {
@@ -72,7 +88,7 @@ export default function FormsEmailPanel({ forms }: { forms: FormOpt[] }) {
       const res = await fetch("/api/forms/email", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ forms: selected, clientName: name.trim(), email: email.trim() }),
+        body: JSON.stringify({ forms: selected, clientName: name.trim(), email: email.trim(), clientId }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not send.");
@@ -80,6 +96,7 @@ export default function FormsEmailPanel({ forms }: { forms: FormOpt[] }) {
       setPicked({});
       setName("");
       setEmail("");
+      setClientId(null);
       setQ("");
     } catch (e) {
       setMsg({ ok: false, text: e instanceof Error ? e.message : "Could not send." });
@@ -164,12 +181,34 @@ export default function FormsEmailPanel({ forms }: { forms: FormOpt[] }) {
 
           {/* Who it's for + send */}
           <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "flex-end", marginTop: 14 }}>
-            <div style={{ flex: "1 1 180px" }}>
-              <label style={{ display: "block", fontSize: 12, color: "#55636a", marginBottom: 4 }}>Client name <span style={{ color: "#9aa4a9" }}>(optional)</span></label>
-              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="First name" style={inputStyle} />
+            <div style={{ flex: "1 1 220px", position: "relative" }}>
+              <label style={{ display: "block", fontSize: 12, color: "#55636a", marginBottom: 4 }}>Client name <span style={{ color: "#9aa4a9" }}>(start typing to find a client)</span></label>
+              <input
+                value={name}
+                onChange={(e) => { setName(e.target.value); setClientId(null); setMsg(null); }}
+                onFocus={() => setNameFocus(true)}
+                onBlur={() => setTimeout(() => setNameFocus(false), 150)}
+                placeholder="Client name" autoComplete="off" style={inputStyle}
+              />
+              {nameMatches.length > 0 && (
+                <div style={{ position: "absolute", bottom: "100%", left: 0, right: 0, zIndex: 60, background: "#fff", border: "1px solid #d7e3e4", borderRadius: 8, boxShadow: "0 6px 20px rgba(0,0,0,.14)", marginBottom: 4, maxHeight: 240, overflowY: "auto" }}>
+                  {nameMatches.map((c) => (
+                    <button key={c.id} type="button"
+                      onMouseDown={(e) => { e.preventDefault(); setName(c.name); setEmail(c.email); setClientId(c.id); setNameFocus(false); setMsg(null); }}
+                      style={{ display: "block", width: "100%", textAlign: "left", padding: "8px 12px", border: "none", borderBottom: "1px solid #eef2f2", background: "transparent", cursor: "pointer", font: "inherit" }}>
+                      <span style={{ fontWeight: 600 }}>{c.name}</span>
+                      {c.email
+                        ? <span style={{ color: "#6b7e80", fontSize: 12.5 }}>{"  "}{c.email}</span>
+                        : <span style={{ color: "#b00020", fontSize: 12 }}>{"  "}no email on file</span>}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
             <div style={{ flex: "1 1 220px" }}>
-              <label style={{ display: "block", fontSize: 12, color: "#55636a", marginBottom: 4 }}>Client email</label>
+              <label style={{ display: "block", fontSize: 12, color: "#55636a", marginBottom: 4 }}>
+                Client email{clientId ? <span style={{ color: "#2a8488", fontWeight: 700 }}> · linked</span> : null}
+              </label>
               <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@example.com" style={inputStyle} />
             </div>
             <button className="primary" disabled={!count || !email.trim() || busy} onClick={send} style={{ padding: "10px 20px", opacity: !count || !email.trim() || busy ? 0.55 : 1 }}>
