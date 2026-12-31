@@ -5,6 +5,7 @@ import { getBillingUser } from "@/lib/billingRole";
 import { CLINICIANS } from "@/lib/clinicians";
 import { listAppointmentTypes, listAppointments, getAvailability } from "@/lib/scheduling";
 import { FORM_TEMPLATES } from "@/lib/forms";
+import { runsPeers } from "@/lib/peers";
 import { listInsurers } from "@/lib/billing";
 import { caymanToday } from "@/lib/caymanTime";
 import ScheduleTabs from "@/components/scheduling/ScheduleTabs";
@@ -56,7 +57,7 @@ export default async function SchedulePage() {
     <>
     <ScheduleTabs me={me} active="calendar" seesAll={canEditAll} wide />
     <CalendarView
-      clinicians={visible.map((c) => ({ id: c.id, name: c.name }))}
+      clinicians={visible.map((c) => ({ id: c.id, name: c.name, peers: runsPeers(c) }))}
       types={types}
       insurers={insurers.map((i) => ({ id: i.id, name: i.name }))}
       availabilities={avails.map((a) => ({ clinicianId: a.clinicianId, weekly: a.weekly, overrides: a.overrides }))}

@@ -15,12 +15,27 @@ import { sendBookingConfirmation, sendIntakeInvite } from "@/lib/bookingCore";
 import { assessClientIntake, intakeLinkPath, formShortLabel } from "@/lib/intakeRouting";
 import { clientInSystem, findClientByName } from "@/lib/clients";
 import { seedSessionFromEnrollment } from "@/lib/peersPrograms";
+import { isPeersService, runsPeers } from "@/lib/peers";
 import { notifyClinician } from "@/lib/notifications";
 import { caymanWhen } from "@/lib/caymanTime";
 import { portalToken } from "@/lib/portalAuth";
 import { randomBytes } from "crypto";
 
 export const dynamic = "force-dynamic";
+
+// PEERS services (the groups and the 1:1 trainings) may only be run by a PEERS
+// provider, i.e. a clinician who handles the PEERS intake (today just Sofia).
+// This is the authoritative lock behind the calendar's own UI restriction, so a
+// crafted request can't assign a PEERS session to anyone else. Returns an error
+// string when the pairing isn't allowed, else null.
+async function peersLockError(typeId: unknown, clinicianId: string): Promise<string | null> {
+  if (!typeId) return null;
+  const type = (await listAppointmentTypes()).find((t) => t.id === String(typeId));
+  if (!type || !isPeersService(type.name)) return null;
+  const c = getClinician(clinicianId);
+  if (c && runsPeers(c)) return null;
+  return "PEERS sessions can only be assigned to a PEERS provider (Sofia).";
+}
 
 // A staff-booked appointment can email the client the same "you're booked"
 // confirmation (and any required intake) that a public booking sends. Best-effort.
@@ -185,6 +200,8 @@ export async function POST(req: Request) {
       // Clinicians are forced onto their own id; owner/Donnet/admin may pick anyone.
       const clinicianId = all ? String(body.clinicianId || "") : me.id;
       if (!clinicianId) return NextResponse.json({ error: "Pick a clinician." }, { status: 400 });
+      const peersErr = await peersLockError(body.typeId, clinicianId);
+      if (peersErr) return NextResponse.json({ error: peersErr }, { status: 400 });
       if (!body.startAt || !body.endAt) return NextResponse.json({ error: "When is it?" }, { status: 400 });
       if (body.kind !== "block" && !String(body.clientName || "").trim()) {
         return NextResponse.json({ error: "Who is it for?" }, { status: 400 });
@@ -371,6 +388,15 @@ export async function POST(req: Request) {
       const id = String(body.id);
       if (!(await ownsTarget(id))) return NextResponse.json({ error: "Not permitted." }, { status: 403 });
       const before = await getAppointment(id);
+      // Only when this edit actually changes the clinician or the service: keep
+      // PEERS sessions on a PEERS provider. (Status/time-only edits and legacy
+      // rows are left alone so they can still be cancelled or moved.)
+      if (action === "update" && (body.clinicianId !== undefined || body.typeId !== undefined)) {
+        const nextTypeId = body.typeId ?? before?.typeId;
+        const nextClinicianId = String((all ? body.clinicianId : me.id) ?? before?.clinicianId ?? "");
+        const peersErr = await peersLockError(nextTypeId, nextClinicianId);
+        if (peersErr) return NextResponse.json({ error: peersErr }, { status: 400 });
+      }
       // A clinician can't reassign their appointment to someone else.
       const patch = all ? body : { ...body, clinicianId: me.id };
       let appt = await updateAppointment(id, patch as never);

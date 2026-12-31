@@ -4,9 +4,10 @@ import { useEffect, useRef, useState } from "react";
 import type { Appointment, AppointmentType, AppointmentMode, AppointmentStatus, DayHours, DateOverride } from "@/lib/scheduling";
 import { getClinician } from "@/lib/clinicians";
 import { ROOMS, ROOM_ANSWER_KEY, ownerRoomOf, getRoom, roomIdForAppointment } from "@/lib/rooms";
+import { isPeersService } from "@/lib/peers";
 import AppointmentEmailHistory from "./AppointmentEmailHistory";
 
-interface Clin { id: string; name: string; }
+interface Clin { id: string; name: string; peers?: boolean; }
 interface Insurer { id: string; name: string; }
 interface Avail { clinicianId: string; weekly: DayHours[]; overrides: DateOverride[]; }
 
@@ -89,6 +90,11 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
   const ownId = lockedClinicianId || myClinicianId;
   const canEdit = (a: Appointment) => canEditAll || (!!ownId && a.clinicianId === ownId);
   const canCreate = canEditAll || !!ownId;
+  // PEERS services can only be run by a PEERS provider (today just Sofia). The
+  // clinician picker is narrowed to them when a PEERS service is chosen, and the
+  // server enforces the same rule.
+  const peersProviderIds = new Set(clinicians.filter((c) => c.peers).map((c) => c.id));
+  const firstPeersProvider = clinicians.find((c) => c.peers)?.id || "";
   const availMap = new Map(availabilities.map((a) => [a.clinicianId, a]));
   // Working intervals (minutes) for a clinician on a date; null = we don't know.
   function workingBlocks(clinId: string, dayStr: string): { s: number; e: number }[] | null {
@@ -378,7 +384,16 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
   }
   function pickType(id: string) {
     const t = typeById(id);
-    setDraft((d) => d ? { ...d, typeId: id, mode: t?.mode || d.mode, _durMin: t?.durationMin || d._durMin, capacity: t?.capacity || 1 } : d);
+    // Picking a PEERS service forces the clinician to a PEERS provider (unless
+    // the current one already is). Managers can still pick between providers if
+    // there is more than one; a non-manager keeps their own id and is caught at
+    // save if they aren't a provider.
+    const lockPeers = t && isPeersService(t.name) && canEditAll && firstPeersProvider;
+    setDraft((d) => {
+      if (!d) return d;
+      const clinicianId = lockPeers && !peersProviderIds.has(d.clinicianId || "") ? firstPeersProvider : d.clinicianId;
+      return { ...d, typeId: id, clinicianId, mode: t?.mode || d.mode, _durMin: t?.durationMin || d._durMin, capacity: t?.capacity || 1 };
+    });
   }
 
   const isGroup = (d: Draft | null) => !!d && d.kind !== "block" && (d.capacity || 1) > 1;
@@ -388,6 +403,11 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
     if (isGroup(draft) && !String(draft.clientName || "").trim()) draft.clientName = typeById(draft.typeId || "")?.name || "Group session";
     if (draft.kind !== "block" && !isGroup(draft) && !String(draft.clientName || "").trim()) { setErr("Who is it for?"); return; }
     if (!draft.clinicianId) { setErr("Pick a clinician."); return; }
+    // PEERS services only run with a PEERS provider (also enforced server-side).
+    if (draft.kind !== "block" && isPeersService(typeById(draft.typeId || "")?.name || "") && !peersProviderIds.has(draft.clinicianId)) {
+      setErr(firstPeersProvider ? "PEERS runs with a PEERS provider only. Pick the PEERS provider as the clinician." : "No PEERS provider is set up (a clinician who handles the PEERS intake).");
+      return;
+    }
     // A whole-day block over a date range (e.g. vacation): the server makes one
     // full-day block per day, so start/duration don't apply — just the dates.
     const isRangeBlock = !draft.id && draft.kind === "block" && !!draft._allDay;
@@ -850,15 +870,23 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
                 <label className="cal-f grow"><span>Label</span><input value={draft.title || ""} onChange={(e) => setDraft({ ...draft, title: e.target.value })} placeholder="e.g. Lunch, Admin, Leave" autoFocus /></label>
               )}
 
-              <label className="cal-f"><span>Clinician</span>
-                {canEditAll ? (
-                  <select value={draft.clinicianId || ""} onChange={(e) => setDraft({ ...draft, clinicianId: e.target.value })}>
-                    {clinicians.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                  </select>
-                ) : (
-                  <input value={clinName(draft.clinicianId || ownId || "")} readOnly disabled />
-                )}
-              </label>
+              {(() => {
+                const peersType = draft.kind !== "block" && isPeersService(typeById(draft.typeId || "")?.name || "");
+                const options = peersType ? clinicians.filter((c) => c.peers) : clinicians;
+                return (
+                  <label className="cal-f"><span>Clinician</span>
+                    {canEditAll ? (
+                      <select value={draft.clinicianId || ""} onChange={(e) => setDraft({ ...draft, clinicianId: e.target.value })}>
+                        {peersType && options.length === 0 && <option value="">No PEERS provider set up</option>}
+                        {options.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                      </select>
+                    ) : (
+                      <input value={clinName(draft.clinicianId || ownId || "")} readOnly disabled />
+                    )}
+                    {peersType && <small style={{ color: "var(--muted,#6b7e80)", fontSize: 11, marginTop: 3 }}>PEERS runs with a PEERS provider only.</small>}
+                  </label>
+                );
+              })()}
               {draft.kind === "block" && !draft.id && (
                 <label className="cal-f"><span>Length</span>
                   <select value={draft._allDay ? "allday" : "hours"} onChange={(e) => setDraft({ ...draft, _allDay: e.target.value === "allday" })}>
