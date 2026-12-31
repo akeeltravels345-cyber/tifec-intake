@@ -130,17 +130,18 @@ export default function FormsEmailPanel({ forms }: { forms: FormOpt[] }) {
         </button>
 
       {open && (
-        <div style={{ marginTop: 16, maxWidth: 560 }}>
-          {/* 1. Who the forms are for. */}
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "flex-start", marginBottom: 16 }}>
-            <div style={{ flex: "1 1 220px", position: "relative" }}>
-              <label style={{ display: "block", fontSize: 12, color: "#55636a", marginBottom: 4, whiteSpace: "nowrap" }}>Client name</label>
+        <div style={{ marginTop: 16 }}>
+          {/* Recipient + find on one row that fills the card, so every block
+              below shares the same left and right edge. */}
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 16, marginBottom: 16 }}>
+            <div style={{ position: "relative" }}>
+              <label style={labelStyle}>Client name</label>
               <input
                 value={name}
                 onChange={(e) => { setName(e.target.value); setClientId(null); setMsg(null); }}
                 onFocus={() => setNameFocus(true)}
                 onBlur={() => setTimeout(() => setNameFocus(false), 150)}
-                placeholder="Start typing a client's name…" autoComplete="off" style={inputStyle}
+                placeholder="Start typing a name…" autoComplete="off" style={inputStyle}
               />
               {nameMatches.length > 0 && (
                 <div style={{ position: "absolute", top: "100%", left: 0, right: 0, zIndex: 60, background: "#fff", border: "1px solid #d7e3e4", borderRadius: 8, boxShadow: "0 6px 20px rgba(0,0,0,.14)", marginTop: 4, maxHeight: 240, overflowY: "auto" }}>
@@ -157,28 +158,20 @@ export default function FormsEmailPanel({ forms }: { forms: FormOpt[] }) {
                 </div>
               )}
             </div>
-            <div style={{ flex: "1 1 220px" }}>
-              <label style={{ display: "block", fontSize: 12, color: "#55636a", marginBottom: 4, whiteSpace: "nowrap" }}>
+            <div>
+              <label style={labelStyle}>
                 Client email{clientId ? <span style={{ color: "#2a8488", fontWeight: 700 }}> · linked</span> : null}
               </label>
               <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@example.com" style={inputStyle} />
             </div>
+            <div>
+              <label style={labelStyle}>Search forms</label>
+              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter by name…" style={inputStyle} />
+            </div>
           </div>
 
-          {/* 2. Pick the forms: search + grouped, scrollable checklist. */}
-          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10, flexWrap: "wrap" }}>
-            <input
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="Search forms…"
-              style={{ ...inputStyle, flex: "0 1 300px" }}
-            />
-            <span style={{ fontSize: 12.5, color: "#7a858a" }}>
-              {count > 0 ? <>{count} selected · <button type="button" onClick={clearAll} style={linkBtn}>Clear</button></> : `${shownCount} form${shownCount === 1 ? "" : "s"}`}
-            </span>
-          </div>
-
-          <div style={{ maxHeight: 300, overflowY: "auto", border: "1px solid #e8eeed", borderRadius: 10, padding: "4px 12px 10px" }}>
+          {/* The forms, full width, in tidy auto-fit columns. */}
+          <div style={{ maxHeight: 300, overflowY: "auto", border: "1px solid #e8eeed", borderRadius: 10, padding: "4px 14px 12px" }}>
             {shownCount === 0 ? (
               <p style={{ fontSize: 14, color: "#7a858a", padding: "14px 2px", margin: 0 }}>No form matches &ldquo;{q}&rdquo;.</p>
             ) : (
@@ -195,7 +188,7 @@ export default function FormsEmailPanel({ forms }: { forms: FormOpt[] }) {
                         {allOn ? "Clear" : "Select all"}
                       </button>
                     </div>
-                    <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "2px 20px" }}>
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))", gap: "2px 22px" }}>
                       {g.items.map((f) => (
                         <label key={f.key} style={{ display: "flex", alignItems: "flex-start", gap: 9, fontSize: 14, lineHeight: 1.35, cursor: "pointer", padding: "5px 0" }}>
                           <input type="checkbox" checked={!!picked[f.key]} onChange={() => toggle(f.key)} style={{ marginTop: 3, flex: "none" }} />
@@ -209,8 +202,11 @@ export default function FormsEmailPanel({ forms }: { forms: FormOpt[] }) {
             )}
           </div>
 
-          {/* 3. Send. */}
-          <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 14 }}>
+          {/* Count on the left, send on the right, same edges as above. */}
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginTop: 14 }}>
+            <span style={{ fontSize: 12.5, color: "#7a858a" }}>
+              {count > 0 ? <>{count} selected · <button type="button" onClick={clearAll} style={linkBtn}>Clear</button></> : `${shownCount} form${shownCount === 1 ? "" : "s"}`}
+            </span>
             <button className="primary" disabled={!count || !email.trim() || busy} onClick={send} style={{ padding: "10px 22px", opacity: !count || !email.trim() || busy ? 0.55 : 1 }}>
               {busy ? "Sending…" : count ? `Email ${count} form${count === 1 ? "" : "s"}` : "Email forms"}
             </button>
@@ -230,6 +226,9 @@ export default function FormsEmailPanel({ forms }: { forms: FormOpt[] }) {
 
 const inputStyle: React.CSSProperties = {
   width: "100%", padding: "9px 12px", border: "1px solid #cdd7da", borderRadius: 9, fontSize: 14, boxSizing: "border-box",
+};
+const labelStyle: React.CSSProperties = {
+  display: "block", fontSize: 12, color: "#55636a", marginBottom: 4, whiteSpace: "nowrap",
 };
 const linkBtn: React.CSSProperties = {
   background: "none", border: "none", padding: 0, cursor: "pointer", font: "inherit", fontSize: 12.5, color: "#2a8488", fontWeight: 600,
