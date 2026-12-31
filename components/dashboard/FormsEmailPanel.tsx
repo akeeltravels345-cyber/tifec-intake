@@ -131,8 +131,42 @@ export default function FormsEmailPanel({ forms }: { forms: FormOpt[] }) {
 
       {open && (
         <div style={{ marginTop: 16 }}>
-          {/* Search */}
-          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12, flexWrap: "wrap" }}>
+          {/* 1. Who the forms are for. */}
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "flex-start", marginBottom: 16 }}>
+            <div style={{ flex: "1 1 220px", position: "relative" }}>
+              <label style={{ display: "block", fontSize: 12, color: "#55636a", marginBottom: 4 }}>Client name <span style={{ color: "#9aa4a9" }}>(start typing to find a client)</span></label>
+              <input
+                value={name}
+                onChange={(e) => { setName(e.target.value); setClientId(null); setMsg(null); }}
+                onFocus={() => setNameFocus(true)}
+                onBlur={() => setTimeout(() => setNameFocus(false), 150)}
+                placeholder="Client name" autoComplete="off" style={inputStyle}
+              />
+              {nameMatches.length > 0 && (
+                <div style={{ position: "absolute", top: "100%", left: 0, right: 0, zIndex: 60, background: "#fff", border: "1px solid #d7e3e4", borderRadius: 8, boxShadow: "0 6px 20px rgba(0,0,0,.14)", marginTop: 4, maxHeight: 240, overflowY: "auto" }}>
+                  {nameMatches.map((c) => (
+                    <button key={c.id} type="button"
+                      onMouseDown={(e) => { e.preventDefault(); setName(c.name); setEmail(c.email); setClientId(c.id); setNameFocus(false); setMsg(null); }}
+                      style={{ display: "block", width: "100%", textAlign: "left", padding: "8px 12px", border: "none", borderBottom: "1px solid #eef2f2", background: "transparent", cursor: "pointer", font: "inherit" }}>
+                      <span style={{ fontWeight: 600 }}>{c.name}</span>
+                      {c.email
+                        ? <span style={{ color: "#6b7e80", fontSize: 12.5 }}>{"  "}{c.email}</span>
+                        : <span style={{ color: "#b00020", fontSize: 12 }}>{"  "}no email on file</span>}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div style={{ flex: "1 1 220px" }}>
+              <label style={{ display: "block", fontSize: 12, color: "#55636a", marginBottom: 4 }}>
+                Client email{clientId ? <span style={{ color: "#2a8488", fontWeight: 700 }}> · linked</span> : null}
+              </label>
+              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@example.com" style={inputStyle} />
+            </div>
+          </div>
+
+          {/* 2. Pick the forms: search + grouped, scrollable checklist. */}
+          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10, flexWrap: "wrap" }}>
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
@@ -144,8 +178,7 @@ export default function FormsEmailPanel({ forms }: { forms: FormOpt[] }) {
             </span>
           </div>
 
-          {/* Grouped, scrollable checklist - never lets the list run down the page. */}
-          <div style={{ maxHeight: 320, overflowY: "auto", border: "1px solid #e8eeed", borderRadius: 10, padding: "4px 12px 10px" }}>
+          <div style={{ maxHeight: 300, overflowY: "auto", border: "1px solid #e8eeed", borderRadius: 10, padding: "4px 12px 10px" }}>
             {shownCount === 0 ? (
               <p style={{ fontSize: 14, color: "#7a858a", padding: "14px 2px", margin: 0 }}>No form matches &ldquo;{q}&rdquo;.</p>
             ) : (
@@ -176,39 +209,9 @@ export default function FormsEmailPanel({ forms }: { forms: FormOpt[] }) {
             )}
           </div>
 
-          {/* Who it's for + send */}
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "flex-end", marginTop: 14 }}>
-            <div style={{ flex: "1 1 220px", position: "relative" }}>
-              <label style={{ display: "block", fontSize: 12, color: "#55636a", marginBottom: 4 }}>Client name <span style={{ color: "#9aa4a9" }}>(start typing to find a client)</span></label>
-              <input
-                value={name}
-                onChange={(e) => { setName(e.target.value); setClientId(null); setMsg(null); }}
-                onFocus={() => setNameFocus(true)}
-                onBlur={() => setTimeout(() => setNameFocus(false), 150)}
-                placeholder="Client name" autoComplete="off" style={inputStyle}
-              />
-              {nameMatches.length > 0 && (
-                <div style={{ position: "absolute", bottom: "100%", left: 0, right: 0, zIndex: 60, background: "#fff", border: "1px solid #d7e3e4", borderRadius: 8, boxShadow: "0 6px 20px rgba(0,0,0,.14)", marginBottom: 4, maxHeight: 240, overflowY: "auto" }}>
-                  {nameMatches.map((c) => (
-                    <button key={c.id} type="button"
-                      onMouseDown={(e) => { e.preventDefault(); setName(c.name); setEmail(c.email); setClientId(c.id); setNameFocus(false); setMsg(null); }}
-                      style={{ display: "block", width: "100%", textAlign: "left", padding: "8px 12px", border: "none", borderBottom: "1px solid #eef2f2", background: "transparent", cursor: "pointer", font: "inherit" }}>
-                      <span style={{ fontWeight: 600 }}>{c.name}</span>
-                      {c.email
-                        ? <span style={{ color: "#6b7e80", fontSize: 12.5 }}>{"  "}{c.email}</span>
-                        : <span style={{ color: "#b00020", fontSize: 12 }}>{"  "}no email on file</span>}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-            <div style={{ flex: "1 1 220px" }}>
-              <label style={{ display: "block", fontSize: 12, color: "#55636a", marginBottom: 4 }}>
-                Client email{clientId ? <span style={{ color: "#2a8488", fontWeight: 700 }}> · linked</span> : null}
-              </label>
-              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@example.com" style={inputStyle} />
-            </div>
-            <button className="primary" disabled={!count || !email.trim() || busy} onClick={send} style={{ padding: "10px 20px", opacity: !count || !email.trim() || busy ? 0.55 : 1 }}>
+          {/* 3. Send. */}
+          <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 14 }}>
+            <button className="primary" disabled={!count || !email.trim() || busy} onClick={send} style={{ padding: "10px 22px", opacity: !count || !email.trim() || busy ? 0.55 : 1 }}>
               {busy ? "Sending…" : count ? `Email ${count} form${count === 1 ? "" : "s"}` : "Email forms"}
             </button>
           </div>
