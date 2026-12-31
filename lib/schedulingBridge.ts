@@ -5,7 +5,8 @@
 // scheduling writes into billing, so it is gated and idempotent.
 // =============================================================================
 
-import { insertSession, sessionBillingFlags } from "./billing";
+import { insertSession, listSessions } from "./billing";
+import { collectedAtVisit, insuranceCash } from "./billingCalc";
 import { getAppointment, updateAppointment, listAppointmentTypes, getSchedulingSettings, listAppointments, type Appointment } from "./scheduling";
 
 const CAY = 5; // Cayman UTC-5
@@ -48,15 +49,15 @@ export async function maybeBridgeSeen(appointmentId: string): Promise<string | n
  *  and returns the same array. Appointments without a linked session are left as
  *  logged=false (no billingSessionId) and untouched. Loads sessions once. */
 export async function withBillingFlags(appts: Appointment[]): Promise<Appointment[]> {
-  const ids = appts.map((a) => a.billingSessionId).filter((x): x is string => !!x);
-  if (!ids.length) return appts;
-  const flags = await sessionBillingFlags(ids).catch(() => new Map());
+  if (!appts.some((a) => a.billingSessionId)) return appts;
+  const sessions = await listSessions().catch(() => []);
+  const byId = new Map(sessions.map((s) => [s.id, s]));
   for (const a of appts) {
     if (!a.billingSessionId) continue;
-    const f = flags.get(a.billingSessionId);
-    if (!f) continue;
-    a.billed = f.billed;
-    a.collected = f.collected;
+    const s = byId.get(a.billingSessionId);
+    if (!s) continue;
+    a.billed = !!s.billedDate;
+    a.collected = collectedAtVisit(s) > 0 || insuranceCash(s) > 0;
   }
   return appts;
 }
