@@ -10,7 +10,7 @@ import { sendPushToClinician } from "./push";
 import { getClinician } from "./clinicians";
 import { sendBrandedEmail } from "./email";
 
-export type NotificationType = "booking" | "reschedule" | "cancel" | "reminder";
+export type NotificationType = "booking" | "reschedule" | "cancel" | "reminder" | "alert";
 
 export interface AppNotification {
   id: string;

@@ -1,18 +1,20 @@
 import Link from "next/link";
 import { randomUUID } from "crypto";
-import { caymanToday } from "@/lib/caymanTime";
+import { caymanToday, caymanYearMonth } from "@/lib/caymanTime";
 import { redirect, notFound } from "next/navigation";
 import { getBillingUser, isBiller, isOwner } from "@/lib/billingRole";
 import { logAccess, listClientChanges } from "@/lib/db";
 import { listInsurers, listCptCodes, listSessions, codeSummary } from "@/lib/billing";
-import { getClient, clinicianSeesClient, markClientSeen } from "@/lib/clients";
+import { getClient, clinicianSeesClient, markClientSeen, hasActiveDeductible } from "@/lib/clients";
 import { getClinician } from "@/lib/clinicians";
 import { listExternalClinicians } from "@/lib/billing";
 import { findIntakeForClient } from "@/lib/intakeLink";
-import { selfPayOutstanding, benefitUsed } from "@/lib/billingCalc";
+import { selfPayOutstanding, benefitUsed, rollBenefit } from "@/lib/billingCalc";
 import { listNotesForClient, NOTES_ENABLED } from "@/lib/sessionNotes";
 import ClientDetail, { type Activity } from "@/components/billing/ClientDetail";
 import SessionNotes from "@/components/billing/SessionNotes";
+import AuthorizationsCard from "@/components/billing/AuthorizationsCard";
+import { listAuthorizations, canUseAuthorizations } from "@/lib/authorizations";
 
 export const dynamic = "force-dynamic";
 
@@ -74,6 +76,13 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
     : [];
   const todayStr = caymanToday();
 
+  // CINICO / HSA authorizations for this client (prefilled, editable, print-ready).
+  // Tester rollout — shown to owners/admins now, everyone once the flag is armed.
+  const canAuth = canUseAuthorizations(user.role);
+  const authRows = canAuth
+    ? (await listAuthorizations(id)).map((a) => ({ id: a.id, status: a.status, createdAt: a.createdAt, updatedAt: a.updatedAt }))
+    : [];
+
   // Record history: every logged change to this client's record OR any of its
   // charges (views excluded), newest first. Tokens tie the client + its sessions.
   const changeLog = (await listClientChanges([`client:${id}`, ...sessions.map((s) => `session:${s.id}`)], 40))
@@ -84,7 +93,12 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
   // have the sessions) and shown on the record so clinicians see what's left.
   const benefit = client.profile.benefit
     ? (() => {
-        const { amount, year } = client.profile.benefit!;
+        // Funds reset each calendar year. rollBenefit advances the plan year to the
+        // current year for everyone (so billing isn't blocked); clients with NO
+        // deductible roll silently, while clients WITH a deductible also get a
+        // "needs review" flag so the biller confirms the funds on the roll-over list.
+        const roll = rollBenefit(client.profile.benefit!, hasActiveDeductible(client.profile), caymanYearMonth().year)!;
+        const { amount, year } = roll;
         const used = benefitUsed(sessions, year);
         const ins = insurers.find((i) => i.id === client.insurerId);
         return {
@@ -96,8 +110,16 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
           insurerName: ins?.name,
           copayPct: ins?.copayType === "percentage" ? ins.copayRate : undefined,
           capped: !!ins?.benefitRunOut,
+          autoRolled: roll.autoRolled,
+          needsReview: roll.needsReview,
+          storedYear: roll.storedYear,
         };
       })()
+    : null;
+
+  // The linked partner (couple services), for a "Partner: X" link on the record.
+  const partner = client.profile.partnerClientId
+    ? await getClient(client.profile.partnerClientId).then((p) => (p ? { id: p.id, name: `${p.first} ${p.last}`.trim() } : null)).catch(() => null)
     : null;
 
   return (
@@ -109,6 +131,7 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
         last={client.last}
         insurerId={client.insurerId}
         profile={client.profile}
+        partner={partner}
         seenBy={seesAll ? client.clinicianIds.map(clinName) : []}
         insurers={insurers.filter((i) => i.active).map((i) => ({ id: i.id, name: i.name, billStyle: i.billStyle }))}
         clinicians={client.clinicianIds.map((cid) => ({ id: cid, name: clinName(cid) }))}
@@ -123,6 +146,13 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
         cptCodes={cptCodes.filter((c) => c.active).map((c) => ({ code: c.code, description: c.description, fee: c.fee ?? 0 }))}
         history={changeLog}
       />
+      {canAuth && (
+        <div className="su-card" style={{ marginTop: 20, padding: "18px 20px" }}>
+          <h2 className="su-sech" style={{ margin: "0 0 3px" }}>Authorizations</h2>
+          <p className="su-sub" style={{ margin: "0 0 14px" }}>CINICO / HSA referral paperwork, prefilled from this record. Review, edit, then print an exact copy of the HSA form.</p>
+          <AuthorizationsCard clientId={client.id} initial={authRows} />
+        </div>
+      )}
       {canSeeNotes && (
         <div className="su-card" style={{ marginTop: 20, padding: "18px 20px" }}>
           <h2 className="su-sech" style={{ margin: "0 0 3px" }}>Session notes</h2>

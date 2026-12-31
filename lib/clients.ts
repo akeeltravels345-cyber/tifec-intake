@@ -67,13 +67,23 @@ export interface ClientProfile {
   // A record of every email the system has sent this client (e.g. invoices), so
   // there's a paper trail on the record of what went out, to whom, and when.
   sentEmails?: SentEmail[];
+  // The linked partner's client id, for couple services (Marriage/Pre-Marital/
+  // Couples). Set on BOTH records so either profile links to the other. Kept here
+  // (in the JSON profile) so there's no schema change.
+  partnerClientId?: string;
 }
 
 /** One email the system sent to a client — the audit trail shown on their record. */
+// Every email the system sends a client is logged here. Billing kinds carry the
+// invoice/payer fields; the scheduling/system kinds just carry subject + status.
+export type SentEmailKind =
+  | "invoice" | "claim" | "authorization"                 // billing
+  | "booking" | "intake" | "reminder" | "reschedule"      // scheduling
+  | "cancel" | "waitlist" | "birthday" | "portal" | "other";
 export interface SentEmail {
   id: string;
   at: string;                 // ISO timestamp
-  kind: "invoice" | "claim";  // what was sent (room to grow)
+  kind: SentEmailKind;        // what was sent
   to: string;                 // recipient address at the time
   subject: string;
   invoiceNo?: string;
@@ -99,6 +109,13 @@ export interface ClientDeductible {
 export interface ClientBenefit {
   amount: number; // total insurance funds available for the plan year
   year: number;   // the plan year it applies to
+}
+
+/** True when a client has a real deductible on file (answered "Yes", amount > 0).
+ *  Drives the benefit year roll-over: clients with a deductible don't auto-roll;
+ *  the biller reviews their new-year funds instead. */
+export function hasActiveDeductible(profile: { deductible?: ClientDeductible } | null | undefined): boolean {
+  return !!profile?.deductible && (profile.deductible.amount || 0) > 0;
 }
 
 /** One date of service drawn down against the deductible: the patient paid this
@@ -493,6 +510,36 @@ export async function clientInSystem(name: string, email?: string): Promise<bool
   }
 }
 
+/** Look up an EXISTING client's email by name, to auto-fill a staff-booked
+ *  appointment where the clinician didn't type one. READ-ONLY: never creates a
+ *  client. Returns {id,email} only when the name maps to exactly ONE email on
+ *  file, so we never guess between namesakes with different emails. */
+export async function findClientByName(name: string): Promise<{ id: string; email: string } | null> {
+  const parts = (name || "").trim().replace(/\s+/g, " ").split(" ");
+  const first = parts[0] ?? "";
+  const last = parts.length > 1 ? parts.slice(1).join(" ") : "";
+  if (!first && !last) return null;
+  const key = nameKeyOf(first, last);
+  try {
+    const all = await loadStoredClients();
+    const idByEmail = new Map<string, string>();   // lowercased email -> client id (first seen)
+    const origByEmail = new Map<string, string>(); // lowercased email -> original casing
+    for (const c of all) {
+      if (c.nameKey !== key) continue;
+      const p = decodeProfile(c.profileEnc);
+      for (const raw of [p.email, p.guardian?.email]) {
+        const v = (raw || "").trim();
+        if (!v) continue;
+        const lc = v.toLowerCase();
+        if (!idByEmail.has(lc)) { idByEmail.set(lc, c.id); origByEmail.set(lc, v); }
+      }
+    }
+    if (idByEmail.size !== 1) return null; // none on file, or ambiguous -> don't guess
+    const lc = [...idByEmail.keys()][0];
+    return { id: idByEmail.get(lc)!, email: origByEmail.get(lc)! };
+  } catch { return null; }
+}
+
 /** Bulk add (from an import). Practice-level dedup: an existing person is reused
  *  (and linked to this clinician) rather than duplicated. */
 export async function addClients(
@@ -878,7 +925,68 @@ export async function recordSentEmail(id: string, entry: Omit<SentEmail, "id" | 
   if (!client) return null;
   const row: SentEmail = { id: randomId(), at: new Date().toISOString(), ...entry };
   const list = [...(client.profile.sentEmails ?? []), row];
-  return updateClient(id, client.insurerId, { ...client.profile, sentEmails: list });
+  const saved = await updateClient(id, client.insurerId, { ...client.profile, sentEmails: list });
+  // A client email that didn't send raises an in-app alert (dashboard + bell) so
+  // staff can fix the address and resend. Best-effort — never breaks logging.
+  if (!entry.ok) { try { await alertClientEmailFailure(id, entry.kind, entry.reason || "unknown error"); } catch { /* non-fatal */ } }
+  return saved;
+}
+
+// Human labels for the alert — no client name or address, just what was tried.
+const EMAIL_KIND_LABEL: Record<SentEmailKind, string> = {
+  invoice: "invoice", claim: "insurance claim", authorization: "HSA authorization packet",
+  booking: "booking confirmation",
+  intake: "intake invite", reminder: "appointment reminder", reschedule: "reschedule notice",
+  cancel: "cancellation notice", waitlist: "waitlist offer", birthday: "birthday greeting",
+  portal: "portal link", other: "email",
+};
+
+/** A client email came back failed: record a dashboard issue (shown on /admin and
+ *  counted on Today) and ping every admin/owner's notification bell. Carries the
+ *  failure reason and a link to the client to resend, but no client name or email
+ *  in the plaintext stores (same privacy rule as the rest of our notifications). */
+async function alertClientEmailFailure(clientId: string, kind: SentEmailKind, reason: string): Promise<void> {
+  const label = EMAIL_KIND_LABEL[kind] || "email";
+  const href = `/billing/clients/${clientId}`;
+  try {
+    const { insertFeedback } = await import("./feedback");
+    await insertFeedback("Email delivery failure", `A client ${label} email could not be sent: ${reason}\nOpen the client to check the address and resend: ${href}`, "system");
+  } catch { /* non-fatal */ }
+  try {
+    const [{ notifyClinician }, { CLINICIANS }] = await Promise.all([import("./notifications"), import("./clinicians")]);
+    const recipients = CLINICIANS.filter((c) => c.contact === "admin" || c.contact === "owner");
+    await Promise.all(recipients.map((c) => notifyClinician(c.id, {
+      type: "alert", title: "A client email didn't send", body: `${label} · ${reason}`, url: href,
+    }).catch(() => {})));
+  } catch { /* non-fatal */ }
+}
+
+/** The client-hub id whose own email (or guardian email) matches, or null.
+ *  First match wins — fine for the usual distinct-email case; pass an explicit
+ *  clientId where siblings may share a guardian address. Read-only. */
+export async function findClientIdByEmail(email: string): Promise<string | null> {
+  const want = (email || "").trim().toLowerCase();
+  if (!want) return null;
+  try {
+    for (const c of await loadStoredClients()) {
+      const p = decodeProfile(c.profileEnc);
+      if ([p.email, p.guardian?.email].some((e) => (e || "").trim().toLowerCase() === want)) return c.id;
+    }
+  } catch { /* store unreachable */ }
+  return null;
+}
+
+/** Log a system email to a client's record (the unified "Emails sent" history).
+ *  Attaches by clientId when known, else resolves by recipient address; if no
+ *  client record matches, it's simply not logged. Best-effort: never throws. */
+export async function logClientEmail(entry: {
+  to: string; kind: SentEmailKind; subject: string; ok: boolean; reason?: string; clientId?: string | null; byName?: string;
+}): Promise<void> {
+  try {
+    const id = (entry.clientId && (await getClient(entry.clientId))) ? entry.clientId : await findClientIdByEmail(entry.to);
+    if (!id) return;
+    await recordSentEmail(id, { kind: entry.kind, to: entry.to, subject: entry.subject, byId: "", byName: entry.byName || "System", ok: entry.ok, reason: entry.reason });
+  } catch { /* logging must never break a send */ }
 }
 
 /** Edit a client's usual insurer + profile (biller/clinician editing a record). */
@@ -900,4 +1008,17 @@ export async function updateClient(id: string, insurerId: string | null, profile
     await saveClientFields(id, insurerId, identityKey, profileEnc);
   }
   return getClient(id);
+}
+
+/** Link two client records as partners (couple services), writing each other's
+ *  id into both profiles' partnerClientId. Best-effort; idempotent. Returns true
+ *  once both point at each other. */
+export async function linkPartners(aId: string, bId: string): Promise<boolean> {
+  if (!aId || !bId || aId === bId) return false;
+  const [a, b] = await Promise.all([getClient(aId), getClient(bId)]);
+  if (!a || !b) return false;
+  if (a.profile.partnerClientId === bId && b.profile.partnerClientId === aId) return true;
+  await updateClient(aId, a.insurerId, { ...a.profile, partnerClientId: bId });
+  await updateClient(bId, b.insurerId, { ...b.profile, partnerClientId: aId });
+  return true;
 }

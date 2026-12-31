@@ -1,9 +1,12 @@
 import { redirect } from "next/navigation";
-import { inScheduleBeta } from "@/lib/clinicians";
+import { inScheduleBeta, isSystemAdmin } from "@/lib/clinicians";
 import { getBillingUser } from "@/lib/billingRole";
 import { getClinician, CLINICIANS } from "@/lib/clinicians";
 import { schedulingStats, monthlyCapacityMinutes } from "@/lib/scheduling";
+import { waitlistStats } from "@/lib/waitlistOffers";
 import { caymanYearMonth } from "@/lib/caymanTime";
+import { consultFunnel } from "@/lib/consultFunnel";
+import ScheduleTabs from "@/components/scheduling/ScheduleTabs";
 import MonthNav from "@/components/billing/MonthNav";
 import { seesAllSchedule, isTreatingClinician } from "../layout";
 
@@ -28,10 +31,22 @@ export default async function StatsPage({ searchParams }: { searchParams: Promis
   // Clinicians whose hours make up the capacity denominator for utilization.
   const treats = (c: typeof CLINICIANS[number]) => !!c.test || (!c.intakeHidden && c.contact !== "biller" && c.contact !== "admin");
   const capacityIds = all ? CLINICIANS.filter(treats).map((c) => c.id) : [me.id];
-  const [s, capacityMin] = await Promise.all([
+  // Cayman-midnight month window (UTC-5) for waitlist offers made this month.
+  const monthStart = new Date(Date.UTC(year, month - 1, 1, 5, 0)).toISOString();
+  const monthEnd = new Date(Date.UTC(year, month, 1, 5, 0)).toISOString();
+  const [s, capacityMin, wl] = await Promise.all([
     schedulingStats(year, month, scopeId),
     monthlyCapacityMinutes(capacityIds, year, month),
+    waitlistStats(monthStart, monthEnd, scopeId),
   ]);
+  // Practice-level extras (free consultation funnel, where clients come from)
+  // were a separate "Scheduling insights" page; now they sit at the bottom of
+  // this one for the owner and admin only.
+  const manages = isSystemAdmin(me) || me.contact === "owner";
+  const funnel = manages ? await consultFunnel(year, month) : null;
+  const maxSource = Math.max(1, ...s.bySource.map((x) => x.count));
+  const maxChannel = Math.max(1, ...s.byChannel.map((x) => x.count));
+  const hasMarketing = s.bySource.length > 0 || s.byChannel.length > 0;
   const utilization = capacityMin > 0 ? Math.round((s.bookedMinutes / capacityMin) * 1000) / 10 : 0;
   const money = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
   const hrs = (min: number) => `${Math.round(min / 6) / 10}h`;
@@ -47,12 +62,12 @@ export default async function StatsPage({ searchParams }: { searchParams: Promis
   );
 
   return (
-    <div className="sh-wrap">
-      <div className="sh-bar"><a className="sh-back" href="/schedule">← Back to my agenda</a></div>
+    <div className="sh-wrap sched-page">
+      <ScheduleTabs me={user.clinician} active="insights" seesAll={seesAllSchedule(user.clinician)} />
       <div className="sr">
         <div className="sr-head">
           <div>
-            <h1 className="sr-h1">Your month at a glance</h1>
+            <h1 className="sr-h1">Insights</h1>
             <p className="sr-sub">Appointments and clients for {scopeLabel} in {MONTHS[month - 1]} {year}.</p>
           </div>
           <MonthNav year={year} month={month} path="/schedule/stats" />
@@ -71,6 +86,19 @@ export default async function StatsPage({ searchParams }: { searchParams: Promis
               <Tile k="No-shows" v={s.noShow} sub={`${s.noShowRate}% of kept`} tone={s.noShow ? "warn" : ""} />
               <Tile k="Cancelled" v={s.cancelled} sub={`${s.cancelRate}% of booked`} tone={s.cancelled ? "warn" : ""} />
             </div>
+
+            {(wl.offered > 0 || wl.waiting > 0) && (
+              <div className="sr-card">
+                <h2>Waitlist auto-fill</h2>
+                <p className="sr-sub" style={{ margin: "0 0 12px" }}>When a slot is cancelled, matching people on the waitlist are emailed automatically and the first to claim it gets booked.</p>
+                <div className="sr-tiles">
+                  <Tile k="Slots offered" v={wl.offered} sub="freed slots sent to the waitlist" />
+                  <Tile k="Filled from waitlist" v={wl.filled} sub={`${wl.fillRate}% of slots offered`} tone={wl.filled ? "good" : ""} />
+                  <Tile k="Offer emails sent" v={wl.notified} sub="to matching people" />
+                  <Tile k="Waiting now" v={wl.waiting} sub="currently on the list" />
+                </div>
+              </div>
+            )}
 
             <div className="sr-cols">
               <div className="sr-card">
@@ -110,6 +138,71 @@ export default async function StatsPage({ searchParams }: { searchParams: Promis
                 ))}
               </div>
             </div>
+          </>
+        )}
+
+        {manages && (
+          <>
+            <h2 className="sr-section">Practice growth</h2>
+        <div className="sr-card">
+          <h2>Free consultation funnel</h2>
+          <p className="sr-sub">Free Online Consultations &rarr; verified leads (booked, not cancelled or a no-show) &rarr; converted to paying clients (cash collected in billing). Each person is counted once.</p>
+          {funnel!.allTime.consults === 0 ? (
+            <p className="sr-sub" style={{ margin: 0 }}>No free consultations booked yet. They&rsquo;ll show here as people book them.</p>
+          ) : (
+            <>
+              <h3 className="sr-subh">All time</h3>
+              <div className="sr-tiles">
+                <Tile k="Consults" v={funnel!.allTime.consults} sub={`${funnel!.allTime.bookings} booking${funnel!.allTime.bookings === 1 ? "" : "s"}`} />
+                <Tile k="Verified leads" v={funnel!.allTime.verifiedLeads} sub={`${funnel!.allTime.leadRate}% of consults`} tone="good" />
+                <Tile k="Converted" v={funnel!.allTime.converted} sub={`${funnel!.allTime.convRate}% of leads`} tone={funnel!.allTime.converted ? "good" : ""} />
+              </div>
+              <h3 className="sr-subh" style={{ marginTop: 18 }}>{MONTHS[month - 1]} {year}</h3>
+              <div className="sr-tiles">
+                <Tile k="Consults" v={funnel!.month.consults} sub={`${funnel!.month.bookings} booking${funnel!.month.bookings === 1 ? "" : "s"}`} />
+                <Tile k="Verified leads" v={funnel!.month.verifiedLeads} sub={`${funnel!.month.leadRate}% of consults`} />
+                <Tile k="Converted" v={funnel!.month.converted} sub={`${funnel!.month.convRate}% of leads`} />
+              </div>
+              <p className="sr-sub" style={{ marginBottom: 0 }}>Conversions often land a month or two after the consult, so a single month&rsquo;s rate climbs over time, and the all-time figures are the truest read.</p>
+            </>
+          )}
+        </div>
+
+        <div className="sr-card">
+          <h2>Where clients come from</h2>
+          {!hasMarketing ? (
+            <p className="sr-sub" style={{ margin: 0 }}>
+              Nothing yet for {MONTHS[month - 1]}. New clients are asked &ldquo;How did you hear about us?&rdquo; when they book online, and every online booking records the channel it came from (a link&rsquo;s <code>?utm_source=</code> / <code>?src=</code> tag, or the referring site). Returning clients aren&rsquo;t asked, and staff-entered bookings have no channel, so this fills in as new people book themselves.
+            </p>
+          ) : (
+            <div className="sr-cols">
+              <div>
+                <h3 className="sr-subh">How did you hear about us? <span className="sr-sub">new clients</span></h3>
+                {s.bySource.length === 0
+                  ? <p className="sr-sub" style={{ margin: 0 }}>No new-client answers this month.</p>
+                  : s.bySource.map((x) => (
+                      <div key={x.source} className="sr-bar">
+                        <span className="sr-barlabel">{x.source}</span>
+                        <span className="sr-bartrack"><i style={{ width: `${(x.count / maxSource) * 100}%`, background: "var(--teal, #2f8e93)" }} /></span>
+                        <span className="sr-barval">{x.count}</span>
+                      </div>
+                    ))}
+              </div>
+              <div>
+                <h3 className="sr-subh">Booking channel <span className="sr-sub">auto-tracked</span></h3>
+                {s.byChannel.length === 0
+                  ? <p className="sr-sub" style={{ margin: 0 }}>No tracked channels this month.</p>
+                  : s.byChannel.map((x) => (
+                      <div key={x.channel} className="sr-bar">
+                        <span className="sr-barlabel">{x.channel}</span>
+                        <span className="sr-bartrack"><i style={{ width: `${(x.count / maxChannel) * 100}%`, background: "var(--indigo, #5b63b7)" }} /></span>
+                        <span className="sr-barval">{x.count}</span>
+                      </div>
+                    ))}
+              </div>
+            </div>
+          )}
+        </div>
           </>
         )}
       </div>

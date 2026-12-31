@@ -49,10 +49,20 @@ const nextConfig = {
     return [{ source: "/:path*", headers: securityHeaders }];
   },
   async redirects() {
-    // "/clients" is an intuitive guess (the nav label is "Clients"), but the
-    // page lives at /billing/clients. Send the bare path there instead of 404.
+    // Intuitive-guess / old-bookmark URLs that real users (esp. the biller) hit,
+    // landing on a 404. Send each to the page it's actually looking for. These
+    // show up in /admin "Reported issues" as auto-reported broken links.
     return [
       { source: "/clients", destination: "/billing/clients", permanent: false },
+      // The biller's nav labels this "Billing queue" but the page is /billing/payments.
+      { source: "/billing/queue", destination: "/billing/payments", permanent: false },
+      { source: "/billing/today", destination: "/today", permanent: false },
+      // The in-app handbook/guide (role-aware) lives at /billing/guide.
+      { source: "/billing/biller/handbook", destination: "/billing/guide", permanent: false },
+      { source: "/billing/handbook", destination: "/billing/guide", permanent: false },
+      // "Rates"/settings → Setup, where the biller's "My rates" section lives.
+      { source: "/settings/rates", destination: "/billing/config", permanent: false },
+      { source: "/settings", destination: "/billing/config", permanent: false },
     ];
   },
 };

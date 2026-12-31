@@ -2,9 +2,9 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getBillingUser } from "@/lib/billingRole";
 import { listInsurers, listCptCodes, listSessions, cptVariantList } from "@/lib/billing";
-import { listClients, listAllClients } from "@/lib/clients";
-import { benefitRemaining } from "@/lib/billingCalc";
-import { caymanToday } from "@/lib/caymanTime";
+import { listClients, listAllClients, hasActiveDeductible } from "@/lib/clients";
+import { benefitRemaining, rollBenefit } from "@/lib/billingCalc";
+import { caymanToday, caymanYearMonth } from "@/lib/caymanTime";
 import { getAppointment, listAppointments, listAppointmentTypes } from "@/lib/scheduling";
 import SessionForm from "@/components/billing/SessionForm";
 
@@ -29,11 +29,15 @@ export default async function NewSessionPage({ searchParams }: { searchParams: P
   // Each client's remaining annual insurance benefit (pool − what this year's insured
   // visits across the practice have drawn down). Reuses benefitRemaining/benefitUsed —
   // no separate stored balance. Lets the form auto-fill a benefit-aware co-pay.
+  const curYear = caymanYearMonth().year;
   const remainingByClient = new Map<string, number>();
   for (const cl of allClients) {
-    const ben = cl.profile.benefit;
-    if (!ben) continue;
-    remainingByClient.set(cl.id, benefitRemaining(ben.amount, allSessions.filter((s) => s.clientId === cl.id), ben.year));
+    // Use the rolled plan year: a client with no deductible auto-rolls to the
+    // current year (full pool again); one with a deductible stays on last year's
+    // figures until the biller approves the roll-over, so we don't overstate funds.
+    const roll = rollBenefit(cl.profile.benefit, hasActiveDeductible(cl.profile), curYear);
+    if (!roll) continue;
+    remainingByClient.set(cl.id, benefitRemaining(roll.amount, allSessions.filter((s) => s.clientId === cl.id), roll.year));
   }
   const activeCpt = cptCodes.filter((c) => c.active).map((c) => { const vs = cptVariantList(c); return { code: c.code, description: c.description, fee: c.fee ?? 0, hrs: c.hrs ?? 1, variants: vs }; });
 
@@ -60,9 +64,12 @@ export default async function NewSessionPage({ searchParams }: { searchParams: P
     if (prev) { if (!prev.id) prev.id = c.id; prev.referralEnd = c.profile.referral?.endDate ?? null; }
     else seen.set(key, { id: c.id, first, last, insurerId: c.insurerId, lastVisit: "", visits: 0, referralEnd: c.profile.referral?.endDate ?? null });
   }
+  // Which clients already have an ICD-10 diagnosis on file — drives the "add a
+  // diagnosis" prompt on a first insured visit.
+  const dxByClient = new Map(allClients.map((c) => [c.id, (c.profile.diagnosis?.length ?? 0) > 0]));
   const clients = [...seen.values()]
     .sort((a, b) => `${a.last} ${a.first}`.localeCompare(`${b.last} ${b.first}`))
-    .map((c) => ({ ...c, remainingBenefit: c.id ? remainingByClient.get(c.id) : undefined }));
+    .map((c) => ({ ...c, remainingBenefit: c.id ? remainingByClient.get(c.id) : undefined, hasDiagnosis: c.id ? (dxByClient.get(c.id) ?? false) : false }));
 
   // Which codes this clinician actually reaches for. Practice-wide only 5 of the
   // 39 codes have ever been used, so leading with their own habits beats a wall

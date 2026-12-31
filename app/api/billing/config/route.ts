@@ -52,6 +52,7 @@ export async function POST(req: Request) {
         billStyle: body.billStyle === "invoice" ? "invoice" : undefined,
         email: t(body.email),
         benefitRunOut: (["fullyCovered", "clientPays", "pause"].includes(String(body.benefitRunOut)) ? body.benefitRunOut : undefined) as "fullyCovered" | "clientPays" | "pause" | undefined,
+        requiresReferral: body.requiresReferral === true || body.requiresReferral === "true" ? true : undefined,
       });
       return NextResponse.json({ ok: true, id: saved.id });
     }

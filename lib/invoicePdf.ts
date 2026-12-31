@@ -28,6 +28,8 @@ const GRAY = rgb(0.36, 0.388, 0.431);
 const FAINT = rgb(0.54, 0.565, 0.61);
 const HAIR = rgb(0.81, 0.83, 0.863);
 const HAIR_SOFT = rgb(0.93, 0.937, 0.953);
+const TEAL = rgb(0.145, 0.431, 0.447);     // brand teal (#256e72)
+const TEAL_TINT = rgb(0.886, 0.941, 0.937); // light teal fill (#e2f0ef)
 
 let cachedLogo: Uint8Array | null | undefined;
 function logoBytes(): Uint8Array | null {
@@ -188,6 +190,21 @@ export async function invoicePdf(inv: InvoiceData, printedAt: string): Promise<U
   if (inv.managingProvider) { text(page, `Managing provider: ${inv.managingProvider}`, left, y, { font: bold, size: 8.9, color: INK }); y -= 14; }
   const note = `Please settle this invoice before your next visit. If you need support, speak with your clinician about a payment plan. Thank you for trusting us with your care.`;
   for (const nl of wrap(note, reg, 8.9, CONTENT_W)) { text(page, nl, left, y, { size: 8.9, color: GRAY }); y -= 12; }
+  if (inv.paymentNote) {
+    // A boxed "How to pay" block so clients can't miss where to send payment.
+    y -= 12;
+    const padX = 13, padY = 11, lineH = 14;
+    const bodyLines = wrap(inv.paymentNote, bold, 10.5, CONTENT_W - padX * 2);
+    const boxH = padY * 2 + 14 /* heading */ + 5 + bodyLines.length * lineH;
+    const boxTop = y;
+    const boxBottom = boxTop - boxH;
+    page.drawRectangle({ x: left, y: boxBottom, width: CONTENT_W, height: boxH, color: TEAL_TINT, borderColor: TEAL, borderWidth: 1 });
+    let by = boxTop - padY;
+    text(page, "How to pay", left + padX, by, { font: bold, size: 10.5, color: TEAL });
+    by -= 19;
+    for (const bl of bodyLines) { text(page, bl, left + padX, by, { font: bold, size: 10.5, color: INK }); by -= lineH; }
+    y = boxBottom - 16;
+  }
 
   // ---- Footer (bottom of the last page) -----------------------------------
   text(page, `Invoice ${inv.number}  ·  ${inv.clientName}  ·  generated ${printedAt}`, left, MARGIN_BOTTOM + 4, { size: 7.8, color: FAINT });

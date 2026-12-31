@@ -14,6 +14,8 @@ import { NOTES_ENABLED } from "@/lib/sessionNotes";
 import { getAvatar } from "@/lib/users";
 import { listClients } from "@/lib/clients";
 import { isSchedulingApp } from "@/lib/appMode";
+import { canUseAuthorizations } from "@/lib/authorizations";
+import { countPendingReferrals } from "@/lib/referralInbox";
 
 export interface SidebarData {
   role: "owner" | "biller" | "clinician";
@@ -38,6 +40,10 @@ export interface SidebarData {
   // the admin; viewingAsRole = the role currently being impersonated (null when
   // the admin is on their own menu); switchTargets = who to impersonate per role.
   canSwitchViews: boolean;
+  // Owner/admin tester access to the Authorizations queue (canUseAuthorizations).
+  canAuthorizations: boolean;
+  // Pending public-portal referrals awaiting review — the Authorizations badge.
+  authPending: number;
   viewingAsRole: "owner" | "biller" | "clinician" | null;
   viewingAsName: string | null;
   switchTargets: { owner: string | null; biller: string | null; clinician: string | null };
@@ -62,10 +68,18 @@ export async function getSidebarData(me: Clinician): Promise<SidebarData> {
   const billingFolks = CLINICIANS.filter((c) => hasBillingBeta(c));
   const pick = (r: "owner" | "biller" | "clinician") =>
     billingFolks.find((c) => !isSystemAdmin(c) && billingRoleOf(c) === r && (r !== "clinician" || !c.intakeHidden))?.id ?? null;
+  // Every clinician can reach the Authorizations queue now. The pending-referral
+  // badge counts public-portal submissions, which only owners/billers triage, so
+  // compute it for them alone (and avoid querying the inbox for everyone else).
+  const myRole = billingRoleOf(me);
+  const canAuth = hasBilling && canUseAuthorizations(myRole);
+  const authPending = canAuth && (myRole === "owner" || myRole === "biller") ? await countPendingReferrals().catch(() => 0) : 0;
   return {
     role: billingRoleOf(me),
     hasBilling,
     canSwitchViews,
+    canAuthorizations: canAuth,
+    authPending,
     viewingAsRole: impersonating ? billingRoleOf(me) : null,
     viewingAsName: impersonating ? me.name : null,
     switchTargets: { owner: pick("owner"), biller: pick("biller"), clinician: pick("clinician") },

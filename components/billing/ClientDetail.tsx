@@ -7,8 +7,7 @@ import EmojiPicker from "@/components/EmojiPicker";
 import type { ClientProfile } from "@/lib/clients";
 import { deductibleSummary } from "@/lib/deductible";
 import Icd10Section from "./Icd10Section";
-import DeductiblePanel from "./DeductiblePanel";
-import BenefitPanel, { type BenefitSummary } from "./BenefitPanel";
+import InsuranceOverview, { type BenefitSummary } from "./InsuranceOverview";
 import type { LinkedIntake } from "@/lib/intakeLink";
 import { referralStatus, chargeAfterReferral, addMonths, REFERRAL_MONTH_OPTIONS } from "@/lib/referral";
 import DobInput from "./DobInput";
@@ -28,6 +27,13 @@ export interface Activity {
 }
 
 const money = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+// Friendly label for an email-history entry's kind.
+const EMAIL_KIND_LABELS: Record<string, string> = {
+  invoice: "Invoice", claim: "Claim", booking: "Booking", intake: "Intake",
+  reminder: "Reminder", reschedule: "Reschedule", cancel: "Cancellation",
+  waitlist: "Waitlist", birthday: "Birthday", portal: "Portal link", other: "Email",
+};
+const emailKindLabel = (k: string) => EMAIL_KIND_LABELS[k] || "Email";
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 const fmtSize = (n?: number) => (!n ? "" : n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 const noteWhen = (iso: string) => { const d = iso.slice(0, 10); const t = iso.slice(11, 16); return t ? `${d} ${t}` : d; };
@@ -42,11 +48,43 @@ const STAGE: Record<Activity["stage"], { label: string; cls: string }> = {
   writedown: { label: "Write-down", cls: "paid" },
 };
 
+/** The biller's short note on a date of service, editable inline from the client
+ *  profile on ANY visit, whatever its status (to bill, awaiting, collected). It's
+ *  the same note shown in the billing queue. Billers/owners edit it; everyone else
+ *  sees it read-only (the ⚑ flag). Empty reads as a quiet "+ note". */
+function DosNote({ note, canEdit, onSave }: { note: string; canEdit: boolean; onSave: (v: string) => void }) {
+  const [editing, setEditing] = useState(false);
+  if (!canEdit) return note ? <BillNoteFlag note={note} /> : null;
+  if (editing) {
+    return (
+      <input
+        className="cd-dosnote-input ls-in"
+        autoFocus
+        maxLength={40}
+        defaultValue={note}
+        placeholder="Short note (max 40)…"
+        onBlur={(e) => { const v = e.target.value.trim(); if (v !== note) onSave(v); setEditing(false); }}
+        onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); else if (e.key === "Escape") setEditing(false); }}
+      />
+    );
+  }
+  return (
+    <button
+      type="button"
+      className={`cd-dosnote ${note ? "filled" : "empty"}`}
+      onClick={() => setEditing(true)}
+      title={note ? `${note} — click to edit. Clinicians see this note too.` : "Add a short note on this visit (e.g. why it isn't paid yet). Clinicians see it too."}
+    >
+      {note ? <><span aria-hidden="true">⚑</span> <span className="cd-dosnote-text">{note}</span></> : <span className="cd-dosnote-add">+ note</span>}
+    </button>
+  );
+}
+
 export default function ClientDetail({
-  id, first, last, insurerId, profile, seenBy, insurers, clinicians = [], activity, benefit = null, canEdit, canDelete = false, today = "", intakeForms = [], currentUserId = "", currentUserRole = "clinician", cptCodes = [], history = [],
+  id, first, last, insurerId, profile, partner = null, seenBy, insurers, clinicians = [], activity, benefit = null, canEdit, canDelete = false, today = "", intakeForms = [], currentUserId = "", currentUserRole = "clinician", cptCodes = [], history = [],
 }: {
   id: string; first: string; last: string; insurerId: string | null;
-  profile: ClientProfile; seenBy: string[];
+  profile: ClientProfile; partner?: { id: string; name: string } | null; seenBy: string[];
   insurers: { id: string; name: string; billStyle?: "claim" | "invoice" }[]; clinicians?: { id: string; name: string }[];
   activity: Activity[]; benefit?: BenefitSummary | null; canEdit: boolean; canDelete?: boolean; today?: string;
   intakeForms?: LinkedIntake[]; currentUserId?: string; currentUserRole?: string;
@@ -91,6 +129,9 @@ export default function ClientDetail({
   const [acCodes, setAcCodes] = useState<string[]>([]);
   const [acPaidDate, setAcPaidDate] = useState(today);
   const [acStage, setAcStage] = useState<"tobill" | "awaiting" | "paid">("awaiting");
+  // Quick-capture of a missing Member ID straight from the log-a-session form,
+  // prompted (never required) when the charge has an insurer but none is on file.
+  const [acMemberId, setAcMemberId] = useState("");
   // Date-of-service caution for the add-charge form: warns once when the charge is
   // dated outside the current month or in the future, then confirming lets it save.
   const [acDateWarn, setAcDateWarn] = useState<{ future: boolean } | null>(null);
@@ -263,6 +304,24 @@ export default function ClientDetail({
   }
   const activityTotal = activity.reduce((t, a) => t + a.total, 0);
   const canManageCharges = canDelete || clinicians.length > 0;
+  // Who can edit the short date-of-service note (billers/owners/admin). Mirrors the
+  // billing-queue permission (canMarkPaid); others see it read-only.
+  const canEditNote = currentUserRole === "biller" || currentUserRole === "owner" || currentUserRole === "admin";
+  // Optimistic local copy of each visit's bill note, keyed by session id, so the
+  // chip updates instantly before the server refresh lands.
+  const [billNotes, setBillNotes] = useState<Record<string, string>>({});
+  async function saveBillNote(sessionId: string, note: string) {
+    const clean = note.replace(/\s+/g, " ").trim().slice(0, 40);
+    setBillNotes((m) => ({ ...m, [sessionId]: clean }));
+    try {
+      const res = await fetch("/api/billing/payments", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId, action: "note", note: clean }),
+      });
+      if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.error || "Could not save the note."); }
+      router.refresh();
+    } catch (e) { setMsg(e instanceof Error ? e.message : "Could not save the note."); }
+  }
 
   // Deep-link from the outstanding co-pays list (?edit=<sessionId>): open that
   // visit's charge editor and scroll to it, so "Edit" there jumps straight in.
@@ -384,6 +443,17 @@ export default function ClientDetail({
     if (!fFirst.trim()) { setMsg("A first name is required."); return; }
     patchProfile(buildProfile(), () => { setMsg("Saved."); setEdit(false); }, { first: fFirst.trim(), last: fLast.trim() });
   };
+  // Save just a Member ID captured from the log-a-session prompt. buildProfile()
+  // reconstructs the whole profile from the loaded values, so nothing else is lost;
+  // we only override insurance.memberId.
+  async function saveMemberIdFromDos() {
+    const v = acMemberId.trim();
+    if (!v) return;
+    setMemberId(v); // keep the edit card in sync
+    const next = buildProfile();
+    next.insurance = { ...(next.insurance ?? {}), memberId: v };
+    await patchProfile(next, () => { setMsg("Member ID saved."); setAcMemberId(""); });
+  }
   async function saveReferral() {
     setBusy(true); setMsg("");
     try {
@@ -533,9 +603,10 @@ export default function ClientDetail({
     <div className="cd-wrap">
       <div className="cd-head">
         <div>
-          <h1 className="cd-name">{first} {last}</h1>
+          <h1 className="cd-name">{first} {last}{partner && <span className="couple-tag" style={{ marginLeft: 10, verticalAlign: "middle" }}>👥 Couple</span>}</h1>
           <div className="cd-sub">
             {profile.dob ? `Born ${profile.dob}` : "No date of birth on file"}
+            {partner && <> · partner <a href={`/billing/clients/${partner.id}`} style={{ fontWeight: 600 }}>{partner.name}</a></>}
             {seenBy.length > 0 && <> · seen by {seenBy.join(", ")}</>}
           </div>
         </div>
@@ -716,29 +787,29 @@ export default function ClientDetail({
       {/* ---- Insurance (funds cap + deductible) ---- */}
       <div className="su-sec">
         <div className="su-sechead"><h2 className="su-sech">Insurance</h2>
-          <span className="su-hint">The plan&apos;s total funds and any deductible, if it has them. Both count down as insured visits are billed.</span></div>
+          <span className="su-hint">Plan, funds and deductible in one place. Open it to see the detail or make changes.</span></div>
         <div className="su-card" style={{ padding: 16 }}>
-          <BenefitPanel
+          <InsuranceOverview
             clientId={id}
+            canEdit={currentUserRole === "owner" || currentUserRole === "biller" || currentUserRole === "admin"}
+            today={today}
+            insurerName={insurers.find((i) => i.id === insurerId)?.name ?? null}
+            memberId={profile.insurance?.memberId}
+            dobOnFile={!!profile.dob}
+            sexOnFile={!!profile.sex}
+            referralEnd={profile.referral?.endDate}
+            referralDaysLeft={profile.referral?.endDate ? referralStatus(profile.referral.endDate, today).daysLeft : null}
             benefit={benefit}
-            today={today}
-            canEdit={currentUserRole === "owner" || currentUserRole === "biller" || currentUserRole === "admin"}
-          />
-          <div className="cd-insdiv" />
-          <DeductiblePanel
-            clientId={id}
             deductible={profile.deductible ?? null}
-            applied={profile.deductibleApplied ?? []}
-            summary={deductibleSummary(profile)}
-            sessions={activity.map((a) => ({ id: a.id, date: a.date, total: a.total }))}
-            today={today}
-            canEdit={currentUserRole === "owner" || currentUserRole === "biller" || currentUserRole === "admin"}
+            deductibleApplied={profile.deductibleApplied ?? []}
+            dedSummary={deductibleSummary(profile)}
+            sessions={activity.map((a) => ({ id: a.id, date: a.date, total: a.total, codeLabel: a.codeLabel }))}
           />
         </div>
       </div>
 
       {/* ---- Diagnoses ---- */}
-      <div className="su-sec">
+      <div className="su-sec" id="diagnosis">
         <div className="su-sechead"><h2 className="su-sech">Diagnoses</h2>
           <span className="su-hint">ICD-10 diagnoses (CMS-1500 box 21). Anyone on the record can edit; changes are logged.</span></div>
         <div className="su-card" style={{ padding: 16 }}>
@@ -946,6 +1017,17 @@ export default function ClientDetail({
                 {acInsurer && chargeAfterReferral(acDate, profile.referral?.endDate) && (
                   <p className="cd-refwarn">⚠ This date is after the referral ends ({profile.referral?.endDate}). It won&apos;t be paid.</p>
                 )}
+                {acInsurer && !profile.insurance?.memberId && (
+                  <div className="cd-refwarn" style={{ background: "#fff6e5", color: "#8a5a00" }}>
+                    <div>No <b>Member ID</b> on file for {first}. Please add for billing purposes. (You can still save without it).</div>
+                    {canEdit && (
+                      <div style={{ display: "flex", gap: 6, marginTop: 6, alignItems: "center", flexWrap: "wrap" }}>
+                        <input className="ls-in" placeholder="Member / ID no." value={acMemberId} onChange={(e) => setAcMemberId(e.target.value)} style={{ maxWidth: 220 }} />
+                        <button type="button" className="ls-save" disabled={busy || !acMemberId.trim()} onClick={saveMemberIdFromDos}>Save ID</button>
+                      </div>
+                    )}
+                  </div>
+                )}
                 {acDateWarn && (
                   <div className="ls-doswarn">
                     <div className="ls-doswarn-h">⚠️ Check the date of service</div>
@@ -995,7 +1077,7 @@ export default function ClientDetail({
                         <td>
                           <span className={`cd-stage ${STAGE[a.stage].cls}`}>{STAGE[a.stage].label}{a.stage === "paid" && a.paidDate ? ` ${a.paidDate}` : ""}</span>
                           {a.insurerId && chargeAfterReferral(a.date, profile.referral?.endDate) && <span className="cd-afterref" title="Date of service is after the referral end date. It won't be paid.">⚠ after referral</span>}
-                          {a.billNote && <BillNoteFlag note={a.billNote} />}
+                          <DosNote note={billNotes[a.id] ?? a.billNote ?? ""} canEdit={canEditNote} onSave={(v) => saveBillNote(a.id, v)} />
                           {(() => {
                             // What the client owes on this specific visit: the full fee
                             // for a self-pay visit, or just the outstanding co-pay for an
@@ -1113,17 +1195,17 @@ export default function ClientDetail({
           <span className="cd-foldchev">{showEmails ? "Hide ▾" : "Show ▸"}</span>
         </div>
         {showEmails && (<>
-        <p className="su-hint" style={{ margin: "0 0 8px" }}>Every invoice the system has emailed this client, most recent first.</p>
+        <p className="su-hint" style={{ margin: "0 0 8px" }}>Every email the system has sent this client, most recent first.</p>
         {sentEmails.length === 0 ? (
-          <p className="cd-emails-empty">Nothing emailed yet. When you send an invoice to this client, it&apos;s recorded here.</p>
+          <p className="cd-emails-empty">Nothing emailed yet. Every email the system sends this client (bookings, reminders, invoices and more) is recorded here.</p>
         ) : (
           <ul className="cd-emails">
             {sentEmails.map((e) => (
               <li key={e.id} className={e.ok ? "" : "failed"}>
                 <span className={`cd-em-badge ${e.ok ? "ok" : "bad"}`}>{e.ok ? "Sent" : "Failed"}</span>
                 <span className="cd-em-main">
-                  <span className="cd-em-subj">{e.subject}</span>
-                  <span className="cd-em-meta">{e.kind === "claim" ? "claim · " : ""}to {e.to}{e.payer ? ` · ${e.payer}` : ""}{e.invoiceNo ? ` · invoice ${e.invoiceNo}` : ""}{e.amount != null ? ` · ${money(e.amount)}` : ""}</span>
+                  <span className="cd-em-subj"><span style={{ display: "inline-block", fontSize: 10.5, fontWeight: 700, letterSpacing: ".03em", textTransform: "uppercase", color: "var(--muted, #7f8d90)", background: "var(--chip-bg, #eef2f1)", borderRadius: 5, padding: "1px 6px", marginRight: 7, verticalAlign: "middle" }}>{emailKindLabel(e.kind)}</span>{e.subject}</span>
+                  <span className="cd-em-meta">to {e.to}{e.payer ? ` · ${e.payer}` : ""}{e.invoiceNo ? ` · invoice ${e.invoiceNo}` : ""}{e.amount != null ? ` · ${money(e.amount)}` : ""}</span>
                   {!e.ok && e.reason && <span className="cd-em-reason">{e.reason}</span>}
                 </span>
                 <span className="cd-em-when">{fmtWhen(e.at)}<span className="cd-em-by">{e.byName}</span></span>

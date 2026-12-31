@@ -22,6 +22,14 @@ const ICON: Record<Note["kind"], string> = {
   notice: "📌",
 };
 
+// A notification only auto-pops as a banner while it's fresh: unread and posted
+// within the last 24h. Older unread items stay in the bell list and the count,
+// but stop interrupting — so stale messages/announcements don't re-pop on every
+// page load. (Mirrors the notice-board popup rule, see lib/comms noticePops.)
+const FRESH_MS = 24 * 60 * 60 * 1000;
+const recent = (n: { createdAt: string; readAt: string | null }) =>
+  !n.readAt && Date.now() - new Date(n.createdAt).getTime() < FRESH_MS;
+
 const ago = (iso: string) => {
   const min = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
   if (min < 1) return "just now";
@@ -41,17 +49,8 @@ export default function NotificationBell({ initialUnread, unreadMessages = 0 }: 
   const [unread, setUnread] = useState(initialUnread);
   const [notes, setNotes] = useState<Note[]>([]);
   const [banner, setBanner] = useState<Banner | null>(null);
-  const [dismissed, setDismissed] = useState(false);
   const [muted, setMuted] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
-
-  // Persist a "new chat" banner while there are unread messages, until it's
-  // acknowledged (dismissed here, or read in Messages which clears the count).
-  useEffect(() => {
-    if (unreadMessages > 0 && !dismissed) {
-      setBanner({ kind: "message", body: `${unreadMessages} unread message${unreadMessages === 1 ? "" : "s"} — open your chats`, href: "/team/messages" });
-    }
-  }, [unreadMessages, dismissed]);
 
   // Ids already accounted for. Seeded on the first poll so arriving at the page
   // doesn't replay a chime for everything waiting.
@@ -78,17 +77,21 @@ export default function NotificationBell({ initialUnread, unreadMessages = 0 }: 
 
       if (seen.current === null) {
         seen.current = new Set(list.map((n) => n.id));
-        // The unread-message banner is handled by its own effect; here surface an
-        // announcement that arrived while they were away (if no chat banner yet).
-        const notice = list.find((n) => n.kind === "notice" && !n.readAt);
-        if (notice && unreadMessages === 0) setBanner({ kind: "notice", body: notice.body, href: notice.href });
+        // On arrival surface at most one banner, and only for something still
+        // fresh (unread, < 24h). Old unread messages/announcements stay in the
+        // bell list and the count but no longer re-pop every time the app loads.
+        // A new arrival mid-session is handled below.
+        const notice = list.find((n) => n.kind === "notice" && recent(n));
+        const msg = list.find((n) => n.kind === "message" && recent(n));
+        if (notice) setBanner({ kind: "notice", body: notice.body, href: notice.href });
+        else if (msg) setBanner({ kind: "message", body: msg.body, href: msg.href });
       } else {
         const fresh = list.filter((n) => !seen.current!.has(n.id));
         fresh.forEach((n) => seen.current!.add(n.id));
         const notice = fresh.find((n) => n.kind === "notice");
         const msg = fresh.find((n) => n.kind === "message");
-        if (notice) { setBanner({ kind: "notice", body: notice.body, href: notice.href }); setDismissed(false); chime("notice"); }
-        else if (msg) { setBanner({ kind: "message", body: msg.body, href: msg.href }); setDismissed(false); chime("message"); }
+        if (notice) { setBanner({ kind: "notice", body: notice.body, href: notice.href }); chime("notice"); }
+        else if (msg) { setBanner({ kind: "message", body: msg.body, href: msg.href }); chime("message"); }
         else if (fresh.length > 0) chime("message");
       }
       return list;
@@ -150,8 +153,8 @@ export default function NotificationBell({ initialUnread, unreadMessages = 0 }: 
               ? <><b>New message</b> — {banner.body}</>
               : <><b>New announcement</b> — {banner.body.replace(/ posted a notice$/, " posted to the notice board")}</>}
           </span>
-          <Link href={banner.href} className="go" onClick={() => { setBanner(null); setDismissed(true); }}>{banner.kind === "message" ? "Open chat" : "Read it"}</Link>
-          <button className="x" onClick={() => { setBanner(null); setDismissed(true); }} aria-label="Dismiss">✕</button>
+          <Link href={banner.href} className="go" onClick={() => setBanner(null)}>{banner.kind === "message" ? "Open chat" : "Read it"}</Link>
+          <button className="x" onClick={() => setBanner(null)} aria-label="Dismiss">✕</button>
         </div>
       )}
 

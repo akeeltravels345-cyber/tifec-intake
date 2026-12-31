@@ -3,7 +3,8 @@ import { caymanToday, caymanYearMonth } from "@/lib/caymanTime";
 import { redirect } from "next/navigation";
 import { getBillingUser, canMarkBilled } from "@/lib/billingRole";
 import { listSessions, listInsurers, listClinicianSettings, listExternalClinicians, getPracticeConfig } from "@/lib/billing";
-import { insurancePortion, ageDays } from "@/lib/billingCalc";
+import { insurancePortion, ageDays, rollBenefit } from "@/lib/billingCalc";
+import { listAllClients, hasActiveDeductible } from "@/lib/clients";
 import { computeBillerMonth } from "@/lib/billerPayout";
 import { getClinician } from "@/lib/clinicians";
 import MonthNav from "@/components/billing/MonthNav";
@@ -34,7 +35,14 @@ export default async function BillerHome({ searchParams }: { searchParams: Promi
   const mKey = key(year, month);
   const prevY = month === 1 ? year - 1 : year, prevM = month === 1 ? 12 : month - 1;
 
-  const [all, insurerList, settingsList, external, cfg] = await Promise.all([listSessions(), listInsurers(), listClinicianSettings(), listExternalClinicians(), getPracticeConfig()]);
+  const [all, insurerList, settingsList, external, cfg, allClients] = await Promise.all([listSessions(), listInsurers(), listClinicianSettings(), listExternalClinicians(), getPracticeConfig(), listAllClients()]);
+  // Insurance funds reset each plan year. Clients with a deductible don't auto-roll
+  // (the deductible changes what the insurer pays), so the biller must approve their
+  // new-year funds. Count them for a nudge card that links to the roll-over list.
+  const fundsToReview = allClients.filter((c) => {
+    const roll = rollBenefit(c.profile.benefit, hasActiveDeductible(c.profile), year);
+    return roll?.needsReview;
+  }).length;
   // Demo Practice clinicians pay the biller two ways, both out of the company's share:
   // a practice-wide % of the COMPANY RETENTION, plus an individual % agreed for
   // that clinician. Outside clinicians aren't on Demo Practice's books, so they just
@@ -102,6 +110,15 @@ export default async function BillerHome({ searchParams }: { searchParams: Promi
           <Link href="/billing/payments" className="bl-cta">Open billing queue →</Link>
         </div>
       </div>
+
+      {fundsToReview > 0 && (
+        <Link href="/billing/benefits" className="bo-nudge" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, textDecoration: "none", background: "#fff6e9", border: "1px solid #f0d9a8", borderRadius: 12, padding: "12px 16px", margin: "0 0 16px" }}>
+          <span style={{ color: "#8a5a00", fontSize: ".92rem" }}>
+            <b>{fundsToReview} client{fundsToReview === 1 ? "" : "s"}</b> with a deductible rolled over to {year} and need their insurance funds checked. Clients without a deductible rolled over on their own.
+          </span>
+          <span style={{ color: "#8a5a00", fontWeight: 700, whiteSpace: "nowrap" }}>Review funds →</span>
+        </Link>
+      )}
 
       {/* Commission statement: the figure, the ledger behind it, and the trend. */}
       <div className="dh-hero">

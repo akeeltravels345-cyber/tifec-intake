@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import AppointmentEmailHistory from "./AppointmentEmailHistory";
 
 type Appt = {
   id: string; clientName: string; clientEmail: string; mode: "in_person" | "virtual" | "either";
@@ -140,6 +141,7 @@ export default function MobileApptDetail({ appt, typeName, durMin, whenText, ins
           <div className="mdet-inforow"><span>Session</span><b>{seriesIndex && seriesTotal ? `${seriesIndex} of ${seriesTotal}` : `${durMin} min`}</b></div>
           {lastSeenText && <div className="mdet-inforow"><span>Last seen</span><b>{lastSeenText}</b></div>}
           <div className="mdet-inforow"><span>Booked by</span><b>{bookedBy}{bookedOn ? ` · ${bookedOn}` : ""}</b></div>
+          {!group && <AppointmentEmailHistory apptId={appt.id} />}
         </div>
 
         {msg && <div className={`mmsg ${msg.ok ? "ok" : "err"}`}>{msg.text}</div>}

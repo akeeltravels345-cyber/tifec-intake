@@ -35,7 +35,15 @@ export interface InvoiceData {
   managingProvider?: string;  // set when every line shares one provider
   subtotal: number;
   amountDue: number;
+  /** Where the client can pay (shown at the foot of co-pay and self-pay invoices,
+   *  as the old template did). Omitted on invoice-style payer invoices, which are
+   *  billed to a facility that settles another way. */
+  paymentNote?: string;
 }
+
+/** The payment instructions printed at the bottom of client (co-pay / self-pay)
+ *  invoices, matching the practice's previous invoice template. */
+export const CLIENT_PAYMENT_NOTE = "Payments can be made to: Bank of Butterfield A/C #1361831650013 or call 345-325-7556";
 
 export interface InvoiceResolvers {
   clinName: (clinicianId: string) => string;    // full display name
@@ -136,5 +144,8 @@ export function buildInvoice(
     managingProvider,
     subtotal,
     amountDue,
+    // Co-pay and self-pay invoices (billed to the client) carry the pay-to line;
+    // a payer invoice (opts.billTo set) does not.
+    paymentNote: opts.billTo ? undefined : CLIENT_PAYMENT_NOTE,
   };
 }

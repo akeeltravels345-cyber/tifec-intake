@@ -4,6 +4,7 @@ import { getBillingUser } from "@/lib/billingRole";
 import { isSystemAdmin } from "@/lib/clinicians";
 import { getSchedulingSettings, listAppointmentTypes } from "@/lib/scheduling";
 import SchedulingSettingsView from "@/components/scheduling/SchedulingSettingsView";
+import ScheduleTabs from "@/components/scheduling/ScheduleTabs";
 
 export const dynamic = "force-dynamic";
 
@@ -17,8 +18,8 @@ export default async function SettingsPage() {
   // same on server and client (no hydration mismatch).
   const origin = process.env.APP_URL?.replace(/\/$/, "") || `${h.get("x-forwarded-proto") || "https"}://${h.get("host")}`;
   return (
-    <div className="sh-wrap">
-      <div className="sh-bar"><a className="sh-back" href="/schedule">← Back to my agenda</a></div>
+    <div className="sh-wrap sched-page">
+      <ScheduleTabs me={user.clinician} active="settings" />
       <SchedulingSettingsView initial={settings} types={types.filter((t) => t.active).map((t) => ({ id: t.id, name: t.name }))} origin={origin} />
     </div>
   );

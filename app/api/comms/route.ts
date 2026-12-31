@@ -8,7 +8,7 @@ import {
   sendMessage, markThreadRead, dmThreadId, dmPartner, ticketThreadId, GROUP_THREAD_ID, touchPresence, claimEmailWindow,
   isCustomGroup, getGroup, createGroup, setGroupMembers, renameGroup, deleteGroup,
   createTicket, updateTicket, deleteTicket, getTicket, editMessage, editTicketBody, deleteMessage, type EditResult,
-  createNotice, deleteNotice, getNotice, updateNotice, acknowledgeNotice, notify, logEmail, listNotifications, markNotificationsRead,
+  createNotice, deleteNotice, getNotice, updateNotice, acknowledgeNotice, notify, logEmail, listNotifications, markNotificationsRead, listPopNotices, dismissNotice, dismissedNoticeIds,
   TICKET_AREAS, isTicketStatus, type TicketArea, type TicketStatus,
 } from "@/lib/comms";
 
@@ -421,6 +421,10 @@ export async function POST(req: Request) {
       if (eventAtRaw && !eventAt) return NextResponse.json({ error: "That date didn't make sense." }, { status: 400 });
 
       const n = await createNotice({ authorId: me.id, title, body: text, eventAt, pinned: body.pinned === true, askAck: body.askAck === true });
+      // Optional images, stored in the shared encrypted attachment store under
+      // "notice:<id>" (same store as ticket/message images), served to the team.
+      const noticeImgs = (Array.isArray(body.images) ? (body.images as { base64?: string; mime?: string; name?: string }[]) : []).slice(0, 8);
+      for (const a of noticeImgs) await saveAttachment(`notice:${n.id}`, a);
       const others = CLINICIANS.filter((c) => c.id !== me.id).map((c) => c.id);
       await notify(others, "notice", `${me.name} posted a notice`, "/team/notices");
       await emailTeam(others, () => ({
@@ -441,6 +445,7 @@ export async function POST(req: Request) {
       }
       if (action === "notice:delete") {
         await deleteNotice(id);
+        await deleteDocFilesByPrefix(`notice:${id}`); // remove its images too
         return NextResponse.json({ ok: true });
       }
       const title = String(body.title ?? "").trim();
@@ -451,6 +456,9 @@ export async function POST(req: Request) {
       const eventAt = eventAtRaw ? new Date(eventAtRaw).toISOString() : null;
       if (eventAtRaw && (!eventAt || eventAt === "Invalid Date")) return NextResponse.json({ error: "That date didn't make sense." }, { status: 400 });
       await updateNotice(id, { title, body: text, eventAt, pinned: body.pinned === true });
+      // Append any newly added images (existing ones are kept).
+      const moreImgs = (Array.isArray(body.images) ? (body.images as { base64?: string; mime?: string; name?: string }[]) : []).slice(0, 8);
+      for (const a of moreImgs) await saveAttachment(`notice:${id}`, a);
       return NextResponse.json({ ok: true });
     }
 
@@ -460,6 +468,15 @@ export async function POST(req: Request) {
       if (!id) return NextResponse.json({ error: "Which notice?" }, { status: 400 });
       const response = String(body.response ?? "Got it").trim() || "Got it";
       await acknowledgeNotice(id, me.id, response);
+      return NextResponse.json({ ok: true });
+    }
+
+    // Confirm you've seen a notice — hides it from your own board + popup. Any
+    // signed-in person; doesn't touch the notice itself.
+    if (action === "notice:dismiss") {
+      const id = String(body.id ?? "");
+      if (!id) return NextResponse.json({ error: "Which notice?" }, { status: 400 });
+      await dismissNotice(id, me.id);
       return NextResponse.json({ ok: true });
     }
 
@@ -482,6 +499,23 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   if (url.searchParams.get("notifications")) {
     return NextResponse.json({ ok: true, notifications: await listNotifications(me.id) });
+  }
+
+  // Announcements worth auto-popping to the team: posted within the last 24h, or
+  // an upcoming meeting (see listPopNotices). Pinned-but-stale ones stay on the
+  // board but no longer interrupt. Newest first, with author names.
+  if (url.searchParams.get("notices") === "live") {
+    const [all, dismissed] = await Promise.all([listPopNotices(), dismissedNoticeIds(me.id)]);
+    const live = all.filter((n) => !dismissed.has(n.id));
+    return NextResponse.json({
+      ok: true,
+      notices: live.map((n) => ({
+        id: n.id, title: n.title, body: n.body, eventAt: n.eventAt, pinned: n.pinned,
+        createdAt: n.createdAt, author: getClinician(n.authorId)?.name ?? n.authorId,
+        mine: n.authorId === me.id,
+        askAck: n.askAck, iAcked: n.acks.some((a) => a.userId === me.id),
+      })),
+    });
   }
 
   const threadId = url.searchParams.get("thread") ?? "";

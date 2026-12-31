@@ -25,6 +25,7 @@ export async function POST(req: Request) {
         intro: "Tap below to see your appointments, complete any intake, and manage your bookings. The link is just for you and works for 30 days.",
         buttons: [{ label: "Open my appointments", url: link }],
         note: "If you didn't request this, you can ignore this email. For your security, don't forward this link to anyone.",
+        log: { kind: "portal" },
       });
     }
   } catch { /* never reveal an error that could leak whether the email exists */ }

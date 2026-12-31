@@ -5,6 +5,8 @@ import { listSessions } from "@/lib/billing";
 import { selfPayOutstanding, uncollectedCopay } from "@/lib/billingCalc";
 import Foldable from "@/components/billing/Foldable";
 import NewGlow from "@/components/billing/NewGlow";
+import OwedActions from "@/components/billing/OwedActions";
+import { caymanToday } from "@/lib/caymanTime";
 
 export const dynamic = "force-dynamic";
 
@@ -76,10 +78,10 @@ export default async function BalancesPage() {
                 <td>{r.oldest}</td>
                 <td className="r">
                   {r.clientId && (
-                    <div className="bal-acts">
-                      <Link href={r.sessionIds.length === 1 ? `/billing/clients/${r.clientId}?edit=${r.sessionIds[0]}` : `/billing/clients/${r.clientId}`} className="bal-edit" title={r.sessionIds.length === 1 ? "Edit this charge" : "Open the record to edit a charge"}>Edit</Link>
-                      <Link href={r.hasSelfPay ? `/billing/clients/${r.clientId}/invoice` : `/billing/clients/${r.clientId}/invoice?type=copay`} className="bal-invoice">Invoice →</Link>
-                    </div>
+                    <OwedActions
+                      row={{ clientId: r.clientId, name: r.name, total: r.total, copay: r.copay, selfPay: r.selfPay, sessionIds: r.sessionIds, hasSelfPay: r.hasSelfPay }}
+                      today={caymanToday()}
+                    />
                   )}
                 </td>
               </tr>

@@ -40,13 +40,19 @@ function peersDsm5(name: string): FormTemplateKey {
   return /young\s*adult|15\s*\+/i.test(name) ? "dsm5-level1-adult" : "dsm5-level1-child";
 }
 
-/** The intake form(s) a booking of this service requires. */
-export function requiredIntakeForms(typeName: string): FormTemplateKey[] {
+/** The intake form(s) a booking of this service requires. `isMinor` marks a
+ *  booking made for a child (the parent/guardian completes the forms) on a
+ *  non-PEERS, non-couple service. */
+export function requiredIntakeForms(typeName: string, opts: { isMinor?: boolean } = {}): FormTemplateKey[] {
   if (skipsIntake(typeName)) return [];
   // Marriage / Pre-Marital / Couples: the joint Couples Intake plus the adult
   // DSM-5 wellbeing screening.
   if (isCoupleService(typeName)) return ["couples", "dsm5-level1-adult"];
+  // PEERS has its own parent-completed intake + age-appropriate DSM-5.
   if (isPeersService(typeName)) return ["peers-intake", peersDsm5(typeName)];
+  // A child booked for any other (non-PEERS) service: the Child Intake and the
+  // parent/guardian-rated DSM-5 Level 1 child screener.
+  if (opts.isMinor) return ["child-intake", "dsm5-level1-child"];
   return ["individual", "dsm5-level1-adult"];
 }
 
@@ -60,6 +66,7 @@ export function intakeLinkPath(clinicianId: string, form: FormTemplateKey, coupl
 export function formShortLabel(form: FormTemplateKey): string {
   if (form === "couples") return "Couples Intake";
   if (form === "individual") return "General Intake";
+  if (form === "child-intake") return "Child Intake";
   if (form === "dsm5-level1-adult") return "Wellbeing Screening (DSM-5)";
   if (form === "dsm5-level1-child") return "Child Wellbeing Screening (DSM-5)";
   if (form === "dsm5-level1-child-self") return "Wellbeing Check-In (DSM-5)";
@@ -85,8 +92,8 @@ export interface IntakeAssessment {
  *  which forms are required, which are already on file, and whether anything is
  *  still outstanding. Matching on email as well as name means a returning client
  *  whose name changed slightly is still recognised. */
-export async function assessClientIntake(clientName: string, typeName: string, email?: string): Promise<IntakeAssessment> {
-  const requiredForms = requiredIntakeForms(typeName);
+export async function assessClientIntake(clientName: string, typeName: string, email?: string, opts: { isMinor?: boolean } = {}): Promise<IntakeAssessment> {
+  const requiredForms = requiredIntakeForms(typeName, opts);
   if (requiredForms.length === 0) {
     return { requiredForms, submittedForms: [], missingForms: [], status: "not_required", needsIntake: false };
   }

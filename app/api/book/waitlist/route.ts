@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { addWaitlist, listAppointmentTypes } from "@/lib/scheduling";
+import { getClinician, isPublicBookable } from "@/lib/clinicians";
 
 export const dynamic = "force-dynamic";
 const PREVIEW = "peek";
@@ -19,8 +20,15 @@ export async function POST(req: Request) {
   if (typeId && !(await listAppointmentTypes()).some((t) => t.id === typeId)) {
     return NextResponse.json({ error: "Unknown service." }, { status: 404 });
   }
+  // Only keep a preferred clinician the public can actually book. Anything else
+  // (unknown id, or a practicum/trainee who's private-link only) becomes "any",
+  // so the waitlist never ties someone to a clinician they can't be offered.
+  const wantClin = clean(body.clinicianId, 64) || null;
+  const clin = wantClin ? getClinician(wantClin) : null;
+  const clinicianId = clin && isPublicBookable(clin) ? wantClin : null;
+
   const entry = await addWaitlist({
-    typeId, clinicianId: clean(body.clinicianId, 64) || null,
+    typeId, clinicianId,
     name, email, phone: clean(body.phone, 40), note: clean(body.note, 500),
   });
   return NextResponse.json({ ok: true, id: entry.id });

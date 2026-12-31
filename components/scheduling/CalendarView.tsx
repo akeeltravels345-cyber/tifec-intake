@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { Appointment, AppointmentType, AppointmentMode, AppointmentStatus, DayHours, DateOverride } from "@/lib/scheduling";
 import { getClinician } from "@/lib/clinicians";
+import { ROOMS, ROOM_ANSWER_KEY, ownerRoomOf, getRoom, roomIdForAppointment } from "@/lib/rooms";
+import AppointmentEmailHistory from "./AppointmentEmailHistory";
 
 interface Clin { id: string; name: string; }
 interface Insurer { id: string; name: string; }
@@ -52,6 +54,7 @@ const TOOL_ICONS: Record<string, React.ReactNode> = {
   users: <><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></>,
   sliders: <><line x1="4" y1="21" x2="4" y2="14" /><line x1="4" y1="10" x2="4" y2="3" /><line x1="12" y1="21" x2="12" y2="12" /><line x1="12" y1="8" x2="12" y2="3" /><line x1="20" y1="21" x2="20" y2="16" /><line x1="20" y1="12" x2="20" y2="3" /><line x1="1" y1="14" x2="7" y2="14" /><line x1="9" y1="8" x2="15" y2="8" /><line x1="17" y1="16" x2="23" y2="16" /></>,
   trend: <><polyline points="23 6 13.5 15.5 8.5 10.5 1 18" /><polyline points="17 6 23 6 23 12" /></>,
+  grid: <><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></>,
 };
 function ToolIcon({ name }: { name: string }) {
   return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{TOOL_ICONS[name]}</svg>;
@@ -77,8 +80,8 @@ type Draft = Partial<Appointment> & { _date?: string; _startMin?: number; _durMi
 
 const toMin = (hhmm: string) => { const [h, m] = hhmm.split(":").map(Number); return h * 60 + m; };
 
-export default function CalendarView({ clinicians, types, insurers, availabilities, todayCayman, initial, canEditAll = true, lockedClinicianId = null, myClinicianId = null, defaultWho = null, origin = null, hoursHref = null, connectionsHref = null, connectionsLabel = "Settings", connectionsIcon = "gear", statsHref = null, intakeHref = null, linksHref = null, setupHref = null, servicesHref = null, waitlistHref = null, insightsHref = null, bookingRulesHref = null, intakeForms = [] }: {
-  clinicians: Clin[]; types: AppointmentType[]; insurers: Insurer[]; availabilities: Avail[]; todayCayman: string; initial: Appointment[]; canEditAll?: boolean; lockedClinicianId?: string | null; myClinicianId?: string | null; defaultWho?: string | null; origin?: string | null; hoursHref?: string | null; connectionsHref?: string | null; connectionsLabel?: string; connectionsIcon?: string; statsHref?: string | null; intakeHref?: string | null; linksHref?: string | null; setupHref?: string | null; servicesHref?: string | null; waitlistHref?: string | null; insightsHref?: string | null; bookingRulesHref?: string | null; intakeForms?: { key: string; label: string }[];
+export default function CalendarView({ clinicians, types, insurers, availabilities, todayCayman, initial, canEditAll = true, lockedClinicianId = null, myClinicianId = null, defaultWho = null, origin = null, hoursHref = null, connectionsHref = null, connectionsLabel = "Settings", connectionsIcon = "gear", statsHref = null, intakeHref = null, linksHref = null, setupHref = null, servicesHref = null, waitlistHref = null, insightsHref = null, bookingRulesHref = null, roomsHref = null, intakeForms = [] }: {
+  clinicians: Clin[]; types: AppointmentType[]; insurers: Insurer[]; availabilities: Avail[]; todayCayman: string; initial: Appointment[]; canEditAll?: boolean; lockedClinicianId?: string | null; myClinicianId?: string | null; defaultWho?: string | null; origin?: string | null; hoursHref?: string | null; connectionsHref?: string | null; connectionsLabel?: string; connectionsIcon?: string; statsHref?: string | null; intakeHref?: string | null; linksHref?: string | null; setupHref?: string | null; servicesHref?: string | null; waitlistHref?: string | null; insightsHref?: string | null; bookingRulesHref?: string | null; roomsHref?: string | null; intakeForms?: { key: string; label: string }[];
 }) {
   // Who can edit what: everyone (admin/owner/Donnet) or only your own bookings.
   // Everyone can see the whole team's calendar; a non-manager can only edit
@@ -127,6 +130,10 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
   const [moreOpen, setMoreOpen] = useState(false); // mobile "More" tools menu
   const [phone, setPhone] = useState(false); // taller grid rows on phones
   const HOUR = phone ? HOUR_PHONE : HOUR_DESKTOP;
+  // Live "current time" line on the grid. Re-tick each minute so the red line
+  // tracks the clock while the page is open.
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => { const id = setInterval(() => setNowMs(Date.now()), 60000); return () => clearInterval(id); }, []);
   const [shared, setShared] = useState(false); // "Copied" flash on the Share button
 
   // The booking page to share. If a single clinician is in focus (locked, or
@@ -173,6 +180,12 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
   const [notice, setNotice] = useState(""); // transient confirmation banner (e.g. series created)
   const [attName, setAttName] = useState("");
   const [attEmail, setAttEmail] = useState("");
+  // Existing-client typeahead for the appointment form: pick a known client to
+  // auto-fill their email and link the exact record (so confirmations/reminders
+  // reach them). Loaded once, lazily, the first time a non-block form opens.
+  const [clientDir, setClientDir] = useState<{ id: string; name: string; email: string; phone: string }[]>([]);
+  const clientDirLoaded = useRef(false);
+  const [nameFocus, setNameFocus] = useState(false);
   const days = view === "day" ? [anchor] : Array.from({ length: 7 }, (_, i) => addDays(monday, i));
   // Month grid: six Mon-start weeks covering the month of `anchor`.
   const monthGrid = (() => {
@@ -229,6 +242,17 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
     if (res.ok) { setAppts(data.appointments || []); setExtBusy(data.externalBusy || []); }
   }
   useEffect(() => { load(); /* eslint-disable-next-line */ }, [view, anchor, who]);
+
+  // Load the client directory once, the first time an appointment form opens, for
+  // the name typeahead. Scoped server-side to what this user may see.
+  useEffect(() => {
+    if (!draft || draft.kind === "block" || clientDirLoaded.current) return;
+    clientDirLoaded.current = true;
+    fetch("/api/scheduling/clients")
+      .then((r) => (r.ok ? r.json() : { clients: [] }))
+      .then((d) => setClientDir(Array.isArray(d.clients) ? d.clients : []))
+      .catch(() => {});
+  }, [draft]);
   // Phones open on Day view — a 7-column week grid is unusable at phone width.
   // Only nudges the initial default; a manual pick of Week/Month afterwards stays.
   useEffect(() => {
@@ -531,6 +555,7 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
               {waitlistHref && <a className="cal-hours" href={waitlistHref}><ToolIcon name="users" /><span>Waitlist</span></a>}
               {insightsHref && <a className="cal-hours" href={insightsHref}><ToolIcon name="trend" /><span>Insights</span></a>}
               {statsHref && <a className="cal-hours" href={statsHref}><ToolIcon name="chart" /><span>Stats</span></a>}
+              {roomsHref && <a className="cal-hours" href={roomsHref}><ToolIcon name="grid" /><span>Rooms</span></a>}
             </div>
           </div>
         </div>
@@ -596,6 +621,15 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
                   onMouseMove={(e) => slotMove(e, day)}
                   onMouseUp={(e) => slotUp(e, day)}>
                   {Array.from({ length: DAY_END - DAY_START }, (_, i) => <div key={i} className="cal-line" style={{ top: i * HOUR }} />)}
+                  {(() => {
+                    // A red "now" line, only on today's column and only while the
+                    // clock sits inside the visible window.
+                    const iso = new Date(nowMs).toISOString();
+                    if (cayDay(iso) !== day) return null;
+                    const nm = cayMinutes(iso);
+                    if (nm < DAY_START * 60 || nm > DAY_END * 60) return null;
+                    return <div className="cal-now" style={{ top: ((nm - DAY_START * 60) / 60) * HOUR }} title={`Now · ${label12(nm)}`} aria-hidden />;
+                  })()}
                   {who !== "all" && closedRegions(who, day).map((r, i) => (
                     <div key={`c${i}`} className="cal-closed" style={{ top: ((r.s - DAY_START * 60) / 60) * HOUR, height: ((r.e - r.s) / 60) * HOUR }} />
                   ))}
@@ -713,8 +747,35 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
               {draft.kind !== "block" ? (
                 <>
                   {!isGroup(draft) && <>
-                    <label className="cal-f grow"><span>Client name</span><input value={draft.clientName || ""} onChange={(e) => setDraft({ ...draft, clientName: e.target.value })} placeholder="Full name" autoFocus /></label>
-                    <label className="cal-f grow"><span>Client email</span><input value={draft.clientEmail || ""} onChange={(e) => setDraft({ ...draft, clientEmail: e.target.value })} placeholder="for confirmation & reminders" /></label>
+                    <label className="cal-f grow" style={{ position: "relative" }}><span>Client name</span>
+                      <input
+                        value={draft.clientName || ""}
+                        onChange={(e) => setDraft({ ...draft, clientName: e.target.value, clientId: null })}
+                        onFocus={() => setNameFocus(true)}
+                        onBlur={() => setTimeout(() => setNameFocus(false), 150)}
+                        placeholder="Full name" autoFocus autoComplete="off" />
+                      {(() => {
+                        const q = (draft.clientName || "").trim().toLowerCase();
+                        if (!nameFocus || q.length < 2 || draft.clientId) return null;
+                        const matches = clientDir.filter((c) => c.name.toLowerCase().includes(q) || c.email.toLowerCase().includes(q)).slice(0, 6);
+                        if (!matches.length) return null;
+                        return (
+                          <div style={{ position: "absolute", top: "100%", left: 0, right: 0, zIndex: 50, background: "var(--card,#fff)", border: "1px solid var(--line,#d7e3e4)", borderRadius: 8, boxShadow: "0 6px 20px rgba(0,0,0,.14)", marginTop: 4, maxHeight: 240, overflowY: "auto" }}>
+                            {matches.map((c) => (
+                              <button key={c.id} type="button"
+                                onMouseDown={(e) => { e.preventDefault(); setDraft({ ...draft, clientName: c.name, clientEmail: c.email || draft.clientEmail || "", clientId: c.id }); setNameFocus(false); }}
+                                style={{ display: "block", width: "100%", textAlign: "left", padding: "8px 12px", border: 0, borderBottom: "1px solid var(--line,#eef2f2)", background: "transparent", cursor: "pointer", font: "inherit" }}>
+                                <span style={{ fontWeight: 600 }}>{c.name}</span>
+                                {c.email
+                                  ? <span style={{ color: "var(--muted,#6b7e80)", fontSize: 12.5 }}>{"  "}{c.email}</span>
+                                  : <span style={{ color: "#b00020", fontSize: 12 }}>{"  "}no email on file</span>}
+                              </button>
+                            ))}
+                          </div>
+                        );
+                      })()}
+                    </label>
+                    <label className="cal-f grow"><span>Client email{draft.clientId ? <span style={{ color: "var(--teal-deep,#176b3a)", fontWeight: 700, fontSize: 11 }}> · linked</span> : null}</span><input value={draft.clientEmail || ""} onChange={(e) => setDraft({ ...draft, clientEmail: e.target.value })} placeholder="for confirmation & reminders" /></label>
                   </>}
                   <label className="cal-f grow"><span>Appointment type</span>
                     <select value={draft.typeId || ""} onChange={(e) => pickType(e.target.value)}>
@@ -789,9 +850,42 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
                       {(["in_person", "virtual", "either"] as AppointmentMode[]).map((m) => <option key={m} value={m}>{MODE_LABEL[m]}</option>)}
                     </select>
                   </label>
-                  {/* Clinicians each have their own office, so no room field for
-                      in-person. Virtual appointments show a video-link field (auto
-                      created on save when left blank). */}
+                  {/* In-person uses the clinician's own office by default; pick a
+                      different room (a borrowed office, or the shared upstairs
+                      space) when needed. Feeds the Rooms availability board. */}
+                  {draft.mode !== "virtual" && (() => {
+                    // Flag rooms already taken at this slot so staff don't double-book.
+                    // Occupancy is derived the same way the Rooms board does it.
+                    const chosen = (draft.answers || []).find((a) => a.questionId === ROOM_ANSWER_KEY)?.value || "";
+                    const haveTime = !!draft._date && draft._startMin != null;
+                    const dStart = haveTime ? Date.parse(utcFromCay(draft._date!, draft._startMin!)) : 0;
+                    const dEnd = haveTime ? Date.parse(utcFromCay(draft._date!, draft._startMin! + (draft._durMin || 50))) : 0;
+                    const busy = new Map<string, string>();
+                    if (haveTime) for (const a of appts) {
+                      if (a.id === draft.id) continue;
+                      const rid = roomIdForAppointment(a);
+                      if (rid && Date.parse(a.startAt) < dEnd && dStart < Date.parse(a.endAt)) busy.set(rid, a.clientName || "in use");
+                    }
+                    const auto = draft.clinicianId ? ownerRoomOf(draft.clinicianId) : undefined;
+                    const effective = chosen || auto?.id || "";
+                    const clash = effective && busy.has(effective) ? getRoom(effective) : null;
+                    return (
+                      <label className="cal-f"><span>Room</span>
+                        <select
+                          value={chosen}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            const rest = (draft.answers || []).filter((a) => a.questionId !== ROOM_ANSWER_KEY);
+                            setDraft({ ...draft, answers: v ? [...rest, { questionId: ROOM_ANSWER_KEY, label: "Room", value: v }] : rest });
+                          }}>
+                          <option value="">{auto ? `Auto — ${auto.name}${busy.has(auto.id) ? " (in use)" : ""}` : "Auto — pick a room"}</option>
+                          {ROOMS.map((r) => <option key={r.id} value={r.id}>{r.name}{busy.has(r.id) ? " — in use" : ""}</option>)}
+                        </select>
+                        {clash && <small style={{ color: "#b4781e", fontWeight: 600, marginTop: 4 }}>{clash.name} is already in use at this time — pick another room.</small>}
+                      </label>
+                    );
+                  })()}
+                  {/* Virtual appointments show a video-link field (auto created on save when left blank). */}
                   {draft.mode !== "in_person" && (
                     <div className="cal-f grow"><span>Video link</span>
                       {draft.locationOrLink && !linkEdit ? (
@@ -935,7 +1029,7 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
           .filter((x) => x.kind !== "block" && x.id !== a.id && clientKey(x) === clientKey(a) && Date.parse(x.startAt) < Date.parse(a.startAt))
           .sort((x, y) => Date.parse(y.startAt) - Date.parse(x.startAt))[0];
         return (
-          <div className="cal-modal" onClick={() => setViewAppt(null)}>
+          <div className="cal-modal cal-drawer" onClick={() => setViewAppt(null)}>
             <div className="cal-sheet cvr" onClick={(e) => e.stopPropagation()}>
               <div className="cvr-head">
                 <button className="cvr-hbtn" onClick={() => setViewAppt(null)}>Close</button>
@@ -1033,10 +1127,10 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
                     <div className={a.notes ? "cvr-line" : "cvr-line muted"}>{a.notes || "No notes"}</div>
                   </div>
 
-                  {(a.answers || []).filter((ans) => !ans.questionId.startsWith("_mkt")).length > 0 && (
+                  {(a.answers || []).filter((ans) => !ans.questionId.startsWith("_mkt") && ans.questionId !== "_room").length > 0 && (
                     <div className="cvr-sec">
                       <div className="cvr-sec-h">Booking answers</div>
-                      {(a.answers || []).filter((ans) => !ans.questionId.startsWith("_mkt")).map((ans, i) => <div key={i} className="cvr-att-row"><b>{ans.label}:</b> {ans.value}</div>)}
+                      {(a.answers || []).filter((ans) => !ans.questionId.startsWith("_mkt") && ans.questionId !== "_room").map((ans, i) => <div key={i} className="cvr-att-row"><b>{ans.label}:</b> {ans.value}</div>)}
                     </div>
                   )}
 
@@ -1058,6 +1152,7 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
                       <div className="cvr-line muted">No previous appointments for this client</div>
                     )}
                   </div>
+                  <AppointmentEmailHistory apptId={a.id} />
                 </>
               )}
             </div>

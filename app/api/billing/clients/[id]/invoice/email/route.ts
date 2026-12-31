@@ -74,7 +74,13 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const printedAt = new Date().toLocaleString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
   const pdf = await invoicePdf(inv, printedAt);
 
-  const result = await sendInvoiceEmail({
+  // Demo clients carry placeholder @example.com addresses that a real mail server
+  // rejects. For a sample client, run the whole flow (confirmation + email history)
+  // but transmit nothing, so the invoice email demos cleanly without a bounce and
+  // without reaching anyone. Real clients send exactly as before.
+  const result = client.profile.sample
+    ? { sent: true as const }
+    : await sendInvoiceEmail({
     to,
     clientName: `${client.first} ${client.last}`,
     practiceName: inv.practice.name,

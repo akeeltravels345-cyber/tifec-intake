@@ -431,6 +431,8 @@ export interface ClientEmailArgs {
   outro?: string;                              // closing paragraph before sign-off
   footerNote?: string;                         // confidentiality line (defaults to the client wording)
   replyTo?: { name?: string; email?: string }; // where a client's reply goes (e.g. the booking clinician)
+  signOffName?: string;                        // who signs off (defaults to the practice name)
+  log?: { kind: string; clientId?: string | null }; // record this send on the client's "Emails sent" history
   logoCid?: string;
 }
 
@@ -445,7 +447,7 @@ export function buildClientEmail(a: ClientEmailArgs): { text: string; html: stri
   if (a.buttons?.length) { for (const b of a.buttons) t.push(`${b.label}:`, b.url, ""); }
   if (a.note) t.push(a.note, "");
   if (a.outro) t.push(a.outro, "");
-  t.push("Warmly,", PRACTICE_NAME);
+  t.push("Warmly,"); if (a.signOffName) t.push(a.signOffName); t.push(PRACTICE_NAME);
   const text = t.join("\n").replace(/\n{3,}/g, "\n\n");
 
   const logo = a.logoCid
@@ -476,7 +478,7 @@ export function buildClientEmail(a: ClientEmailArgs): { text: string; html: stri
       <tr><td style="padding:20px 38px 34px;">
         <p style="font-size:15.5px;margin:0 0 15px;color:${PC.ink};font-weight:600;">${escapeHtml(greet)}</p>
         ${introHtml}${rowsHtml}${buttonsHtml}${noteHtml}${outroHtml}
-        <p style="font-size:14.5px;line-height:1.6;margin:24px 0 0;color:${PC.body};">Warmly,<br><span style="font-weight:700;color:${PC.ink};">${escapeHtml(PRACTICE_NAME)}</span></p>
+        <p style="font-size:14.5px;line-height:1.6;margin:24px 0 0;color:${PC.body};">Warmly,<br>${a.signOffName ? `<span style="font-weight:700;color:${PC.ink};">${escapeHtml(a.signOffName)}</span><br>` : ""}<span style="font-weight:700;color:${PC.ink};">${escapeHtml(PRACTICE_NAME)}</span></p>
       </td></tr>
       <tr><td style="padding:20px 38px;background:${PC.footBg};border-top:1px solid ${PC.border};">
         <div style="font-size:12.5px;font-weight:700;color:${PC.ink};">${escapeHtml(PRACTICE_NAME)}</div>
@@ -520,11 +522,25 @@ export async function sendBrandedEmail(to: string, subject: string, args: Client
       // A text/calendar alternative helps Gmail / Apple show an "add to calendar" chip.
       ...(ics ? { icalEvent: { method: ics.method, content: ics.content } } : {}),
     });
+    await logBrandedSend(args, to, subject, true);
     return { sent: true };
   } catch (err) {
     console.error("Client email failed:", err);
-    return { sent: false, reason: `send failed: ${err instanceof Error ? err.message : String(err)}` };
+    const reason = `send failed: ${err instanceof Error ? err.message : String(err)}`;
+    await logBrandedSend(args, to, subject, false, reason);
+    return { sent: false, reason };
   }
+}
+
+// Record a client-facing send on that client's "Emails sent" history, when the
+// caller opted in with `args.log`. Dynamic import avoids a static cycle, and it
+// never throws — logging must not affect the send result.
+async function logBrandedSend(args: ClientEmailArgs, to: string, subject: string, ok: boolean, reason?: string): Promise<void> {
+  if (!args.log) return;
+  try {
+    const { logClientEmail } = await import("./clients");
+    await logClientEmail({ to, kind: args.log.kind as never, subject, ok, reason, clientId: args.log.clientId });
+  } catch { /* never break a send on a logging hiccup */ }
 }
 
 // ---- Client-facing invoice email -------------------------------------------
@@ -677,7 +693,9 @@ export async function sendInvoiceEmail(args: InvoiceEmailArgs & { pdf: Uint8Arra
     return { sent: true };
   } catch (err) {
     console.error("Invoice email failed:", err);
-    return { sent: false, reason: "send failed" };
+    const e = err as { code?: string; response?: string; message?: string };
+    const detail = e?.response || e?.message || String(err);
+    return { sent: false, reason: `send failed: ${e?.code ? `[${e.code}] ` : ""}${detail}` };
   }
 }
 
@@ -806,6 +824,75 @@ export async function sendClaimEmail(args: ClaimEmailArgs & { pdf: Uint8Array; f
     console.error("Claim email failed:", err);
     // Surface the real reason (SMTP response / auth error) so the biller can see
     // what went wrong instead of a bare "send failed".
+    const e = err as { response?: string; code?: string; message?: string };
+    const detail = e?.response || e?.message || String(err);
+    return { sent: false, reason: `send failed: ${e?.code ? `[${e.code}] ` : ""}${detail}` };
+  }
+}
+
+export interface AuthPacketAttachment { filename: string; pdf: Uint8Array }
+
+/** Default cover note to HSA Behavioural Health for an authorization packet. The
+ *  clinician can edit it per-send in the preview. */
+export function defaultAuthMessage(patientName: string, memberId?: string): string {
+  const lines = [
+    "Greetings to the Behavioural Health Team,",
+    "",
+    `Please find attached the authorization request for ${patientName}${memberId ? ` (member ${memberId})` : ""}, comprising the HSA referral, the signed Release of Information, and the completed authorization form.`,
+    "",
+    "Kindly process this request for continued behavioural health services. Please contact us if anything further is required.",
+    "",
+    "Thank you for your assistance.",
+  ];
+  if (claimEmailPlain()) lines.push("", CLAIM_SIGNATURE);
+  return lines.join("\n");
+}
+
+/** Email the HSA authorization packet (referral + ROI + 3-page authorization) to
+ *  the HSA Behavioural Health inbox. Mirrors sendClaimEmail: plain (TIFEC) or
+ *  branded layout, replies routed back to the practice. Several PDFs attached. */
+export async function sendAuthPacketEmail(args: {
+  to: string;
+  patientName: string;
+  practiceName: string;
+  memberId?: string;
+  subject: string;
+  message: string;
+  replyToName?: string;
+  replyToEmail?: string;
+  practice?: { addressLines?: string[]; phone?: string; email?: string; website?: string };
+  attachments: AuthPacketAttachment[];
+}): Promise<{ sent: boolean; reason?: string }> {
+  try {
+    const logo = claimEmailPlain() ? null : invoiceEmailLogo();
+    const logoCid = logo ? INVOICE_LOGO_CID : undefined;
+    // Reuse the claim email layout for a consistent look / disclaimer footer.
+    const { subject, text, html } = buildClaimEmail({
+      to: args.to, payerName: "HSA Behavioural Health", patientName: args.patientName,
+      practiceName: args.practiceName, claimCount: args.attachments.length, total: 0,
+      memberId: args.memberId, subject: args.subject, message: args.message,
+      replyToName: args.replyToName, replyToEmail: args.replyToEmail, practice: args.practice, logoCid,
+    });
+    if (!process.env.SMTP_HOST) {
+      console.log(`[email:dev] would email authorization packet for ${args.patientName} to ${args.to} — "${subject}"`);
+      return { sent: false, reason: "SMTP not configured (dev mode)" };
+    }
+    const attachments: nodemailer.SendMailOptions["attachments"] = args.attachments.map((a) => ({
+      filename: a.filename, content: Buffer.from(a.pdf), contentType: "application/pdf",
+    }));
+    if (logo && logoCid) {
+      attachments.push({ filename: "logo.png", content: logo, cid: logoCid, contentType: "image/png", contentDisposition: "inline" });
+    }
+    await transport().sendMail({
+      from: { name: args.practiceName || FROM_NAME, address: process.env.SMTP_FROM || process.env.SMTP_USER || "" },
+      to: args.to,
+      replyTo: args.replyToEmail ? { name: args.replyToName || "", address: args.replyToEmail } : undefined,
+      subject, text, html,
+      attachments,
+    });
+    return { sent: true };
+  } catch (err) {
+    console.error("Authorization email failed:", err);
     const e = err as { response?: string; code?: string; message?: string };
     const detail = e?.response || e?.message || String(err);
     return { sent: false, reason: `send failed: ${e?.code ? `[${e.code}] ` : ""}${detail}` };

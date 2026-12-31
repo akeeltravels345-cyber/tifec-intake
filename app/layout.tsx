@@ -2,6 +2,7 @@ import "./globals.css";
 import type { Metadata } from "next";
 import Script from "next/script";
 import PwaRegister from "@/components/PwaRegister";
+import Snow from "@/components/Snow";
 
 export const metadata: Metadata = {
   title: "Demo Practice",
@@ -37,6 +38,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       </head>
       <body>
         <PwaRegister />
+        <Snow />
         <div className="brandbar">
           <div className="inner">
             {/* eslint-disable-next-line @next/next/no-img-element */}

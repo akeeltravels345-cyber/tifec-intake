@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { getCurrentClinician } from "@/lib/auth";
 import { insertSession, listExternalClinicians, isExternalId } from "@/lib/billing";
 import { billingRoleOf, isBiller } from "@/lib/billingRole";
-import { resolveClient, type ClientProfile } from "@/lib/clients";
+import { resolveClient, getClient, setClientDiagnoses, type ClientProfile } from "@/lib/clients";
+import { getAppointment, updateAppointment } from "@/lib/scheduling";
 import { logChange } from "@/lib/db";
 
 export async function POST(req: Request) {
@@ -42,6 +43,17 @@ export async function POST(req: Request) {
     clinicianId = ext.id;
   }
 
+  // Logging from a scheduled appointment? Guard against a duplicate: if that
+  // appointment is already linked to a session, don't create a second one. This
+  // is the server-side backstop for a stale calendar or a double submit — the
+  // clinician who "forgets they already logged it" gets the existing session,
+  // never a duplicate.
+  const appointmentId = body.appointmentId ? String(body.appointmentId) : "";
+  const linkAppt = appointmentId ? await getAppointment(appointmentId) : null;
+  if (linkAppt && linkAppt.kind === "appointment" && linkAppt.billingSessionId) {
+    return NextResponse.json({ ok: true, id: linkAppt.billingSessionId, alreadyLogged: true });
+  }
+
   const insurerId = body.insurerId ? String(body.insurerId) : null;
 
   // Resolve the practice-level client (find-or-create by name + DOB) and link
@@ -50,6 +62,19 @@ export async function POST(req: Request) {
   const dob = /^\d{4}-\d{2}-\d{2}$/.test(String(body.dob ?? "")) ? String(body.dob) : undefined;
   const profile: ClientProfile = dob ? { dob } : {};
   const clientId = await resolveClient(clinicianId, { first: clientFirst, last: clientLast, insurerId, profile });
+
+  // A diagnosis entered when logging a NEW client (the form only sends it then):
+  // record it on the client with the audited setter. Only when none is on file, so
+  // a name that happens to match an existing record is never overwritten.
+  const dxCodes = Array.isArray(body.diagnosis)
+    ? [...new Set((body.diagnosis as unknown[]).map((d) => String(d).trim().toUpperCase()).filter(Boolean))]
+    : [];
+  if (dxCodes.length) {
+    const existing = await getClient(clientId);
+    if (existing && !(existing.profile.diagnosis?.length)) {
+      await setClientDiagnoses(clientId, dxCodes, me.id, me.name).catch(() => {});
+    }
+  }
 
   const session = await insertSession({
     clinicianId,
@@ -73,6 +98,16 @@ export async function POST(req: Request) {
     notes: typeof body.notes === "string" ? body.notes : "",
   });
 
+  // Link the session back to its appointment atomically (marks it seen + billed
+  // so it drops off the calendar's "to log"). Done here, in the same request
+  // that created the session, so there's no window where a second log can slip
+  // in. Only links the clinician's OWN appointment.
+  let linked = false;
+  if (linkAppt && linkAppt.kind === "appointment" && !linkAppt.billingSessionId && linkAppt.clinicianId === clinicianId) {
+    try { await updateAppointment(appointmentId, { status: "seen", billingSessionId: session.id } as never); linked = true; }
+    catch (e) { console.error("link appointment to session failed", e); }
+  }
+
   await logChange(me.id, `session:${session.id}`, "create", "logged a session");
-  return NextResponse.json({ ok: true, id: session.id });
+  return NextResponse.json({ ok: true, id: session.id, linked });
 }

@@ -25,6 +25,11 @@ export interface Insurer {
   billStyle?: "claim" | "invoice";
   /** Claims email — where the biller sends this payer's CMS-1500 for processing. */
   email?: string;
+  /** This payer requires an insurer referral/authorization to bill (e.g. CINICO /
+   *  HSA). When set, a client on this payer with an expiring/expired referral
+   *  surfaces in the Authorizations queue. UNSET = no referral needed (most
+   *  payers and self-pay), so the queue never over-flags them. */
+  requiresReferral?: boolean;
   /** Insurance BENEFIT-POOL behaviour (V2 auto-calc). When set, this payer treats
    *  the client's annual benefit (ClientBenefit) as a pool: the copay % applies
    *  while the pool has funds, then coverage changes per this rule once it's used
@@ -102,6 +107,9 @@ export interface ProviderConfig {
    *  the name shown on that reply-to. Falls back to the sender when unset. */
   claimsReplyToName?: string;
   claimsReplyToEmail?: string;
+  /** Where the HSA authorization packet (referral + ROI + 3-page authorization)
+   *  is emailed. Defaults to behaviouralhealth@hsa.ky when unset. */
+  hsaAuthEmail?: string;
 }
 export interface ServicesInvoiceLine {
   id: string;
@@ -240,6 +248,7 @@ export interface BillingSession {
   copayDue: number;            // co-pay that should have been collected
   copayPaidDate: string | null; // when the co-pay actually came in (null = not collected yet)
   selfPayStatus: SelfPayStatus; // self-pay disposition (null = paid in full)
+  discountAmount: number;      // client-owed amount forgiven as a discount (write-down); 0 = none
   billedDate: string | null;   // submitted to insurer (null = not yet billed)
   insurancePaid: boolean;      // insurer has settled (= collected)
   paidDate: string | null;
@@ -310,6 +319,7 @@ async function ensureInsurerColumns(sql: Awaited<ReturnType<typeof pg>>): Promis
     await sql`ALTER TABLE billing_insurers ADD COLUMN IF NOT EXISTS bill_style TEXT`;
     await sql`ALTER TABLE billing_insurers ADD COLUMN IF NOT EXISTS email TEXT`;
     await sql`ALTER TABLE billing_insurers ADD COLUMN IF NOT EXISTS benefit_run_out TEXT`;
+    await sql`ALTER TABLE billing_insurers ADD COLUMN IF NOT EXISTS requires_referral BOOLEAN`;
     insurerColsEnsured = true;
   } catch (e) { console.error("ensureInsurerColumns failed:", e); }
 }
@@ -319,21 +329,21 @@ export async function listInsurers(): Promise<Insurer[]> {
     const sql = await pg();
     await ensureInsurerColumns(sql);
     const rows = (await sql`SELECT * FROM billing_insurers ORDER BY name`) as Record<string, unknown>[];
-    return rows.map((r) => ({ id: r.id as string, name: r.name as string, copayType: r.copay_type as CopayType, copayRate: num(r.copay_rate), active: !!r.active, claimCode: r.claim_code ? String(r.claim_code) : undefined, billStyle: r.bill_style === "invoice" ? "invoice" : undefined, email: r.email ? String(r.email) : undefined, benefitRunOut: (BENEFIT_RUN_OUT as readonly string[]).includes(String(r.benefit_run_out)) ? (String(r.benefit_run_out) as BenefitRunOut) : undefined }));
+    return rows.map((r) => ({ id: r.id as string, name: r.name as string, copayType: r.copay_type as CopayType, copayRate: num(r.copay_rate), active: !!r.active, claimCode: r.claim_code ? String(r.claim_code) : undefined, billStyle: r.bill_style === "invoice" ? "invoice" : undefined, email: r.email ? String(r.email) : undefined, benefitRunOut: (BENEFIT_RUN_OUT as readonly string[]).includes(String(r.benefit_run_out)) ? (String(r.benefit_run_out) as BenefitRunOut) : undefined, requiresReferral: r.requires_referral ? true : undefined }));
   }
   return readJson<Insurer[]>(INS_FILE, []);
 }
 
 export async function upsertInsurer(ins: Omit<Insurer, "id"> & { id?: string }): Promise<Insurer> {
-  const row: Insurer = { id: ins.id || randomId(), name: ins.name, copayType: ins.copayType, copayRate: ins.copayRate, active: ins.active ?? true, claimCode: ins.claimCode?.trim() || undefined, billStyle: ins.billStyle === "invoice" ? "invoice" : undefined, email: ins.email?.trim() || undefined, benefitRunOut: (BENEFIT_RUN_OUT as readonly string[]).includes(String(ins.benefitRunOut)) ? (ins.benefitRunOut as BenefitRunOut) : undefined };
+  const row: Insurer = { id: ins.id || randomId(), name: ins.name, copayType: ins.copayType, copayRate: ins.copayRate, active: ins.active ?? true, claimCode: ins.claimCode?.trim() || undefined, billStyle: ins.billStyle === "invoice" ? "invoice" : undefined, email: ins.email?.trim() || undefined, benefitRunOut: (BENEFIT_RUN_OUT as readonly string[]).includes(String(ins.benefitRunOut)) ? (ins.benefitRunOut as BenefitRunOut) : undefined, requiresReferral: ins.requiresReferral ? true : undefined };
   if (usePostgres) {
     const sql = await pg();
     await ensureInsurerColumns(sql); // make sure claim_code/bill_style/email exist before we write them
     try {
       await sql`
-        INSERT INTO billing_insurers (id, name, copay_type, copay_rate, active, claim_code, bill_style, email, benefit_run_out)
-        VALUES (${row.id}, ${row.name}, ${row.copayType}, ${row.copayRate}, ${row.active}, ${row.claimCode ?? null}, ${row.billStyle ?? null}, ${row.email ?? null}, ${row.benefitRunOut ?? null})
-        ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, copay_type = EXCLUDED.copay_type, copay_rate = EXCLUDED.copay_rate, active = EXCLUDED.active, claim_code = EXCLUDED.claim_code, bill_style = EXCLUDED.bill_style, email = EXCLUDED.email, benefit_run_out = EXCLUDED.benefit_run_out`;
+        INSERT INTO billing_insurers (id, name, copay_type, copay_rate, active, claim_code, bill_style, email, benefit_run_out, requires_referral)
+        VALUES (${row.id}, ${row.name}, ${row.copayType}, ${row.copayRate}, ${row.active}, ${row.claimCode ?? null}, ${row.billStyle ?? null}, ${row.email ?? null}, ${row.benefitRunOut ?? null}, ${row.requiresReferral ?? null})
+        ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, copay_type = EXCLUDED.copay_type, copay_rate = EXCLUDED.copay_rate, active = EXCLUDED.active, claim_code = EXCLUDED.claim_code, bill_style = EXCLUDED.bill_style, email = EXCLUDED.email, benefit_run_out = EXCLUDED.benefit_run_out, requires_referral = EXCLUDED.requires_referral`;
     } catch (e) {
       if (!isMissingColumn(e)) throw e; // a real failure must surface, not silently drop columns
       try {
@@ -634,6 +644,7 @@ interface StoredSession {
   copayDue?: number;
   copayPaidDate?: string | null;
   selfPayStatus?: SelfPayStatus;
+  discountAmount?: number;
   billedDate: string | null;
   insurancePaid: boolean;
   paidDate: string | null;
@@ -661,6 +672,7 @@ function decryptSession(s: StoredSession): BillingSession {
     copayCollected: num(s.copayCollected), copayDue: s.copayDue == null ? num(s.copayCollected) : num(s.copayDue),
     copayPaidDate: s.copayPaidDate ?? null,
     selfPayStatus: asSelfPayStatus(s.selfPayStatus),
+    discountAmount: num(s.discountAmount),
     billedDate: s.billedDate ?? null, insurancePaid: !!s.insurancePaid, paidDate: s.paidDate,
     insuranceDisposition: s.insuranceDisposition === "writeoff" || s.insuranceDisposition === "writedown" ? s.insuranceDisposition : null,
     insuranceCollected: s.insuranceCollected == null ? null : num(s.insuranceCollected),
@@ -791,6 +803,12 @@ async function loadStored(): Promise<StoredSession[]> {
       const irows = (await sql`SELECT id, invoice_no FROM billing_sessions WHERE invoice_no IS NOT NULL`) as Record<string, unknown>[];
       for (const iv of irows) invoiceNos[iv.id as string] = num(iv.invoice_no);
     } catch { /* column not migrated yet */ }
+    // Client discount (write-down of owed co-pay / self-pay) lives in its own column.
+    const discounts: Record<string, number> = {};
+    try {
+      const drows = (await sql`SELECT id, discount_amount FROM billing_sessions WHERE discount_amount IS NOT NULL AND discount_amount <> 0`) as Record<string, unknown>[];
+      for (const d of drows) discounts[d.id as string] = num(d.discount_amount);
+    } catch { /* column not migrated yet */ }
     return rows.map((r) => ({
       id: r.id as string, clinicianId: r.clinician_id as string, clientEnc: r.client_enc as string, clientId: (r.client_id as string) ?? null, insurerId: (r.insurer_id as string) ?? null,
       dateOfService: String(r.date_of_service).slice(0, 10), cptCodes: byId[r.id as string] || [], durationHours: num(r.duration_hours),
@@ -799,6 +817,7 @@ async function loadStored(): Promise<StoredSession[]> {
       totalCost: num(r.total_cost), copayCollected: num(r.copay_collected), copayDue: r.copay_due == null ? undefined : num(r.copay_due),
       copayPaidDate: copayDates[r.id as string] ?? null,
       selfPayStatus: asSelfPayStatus(r.self_pay_status),
+      discountAmount: discounts[r.id as string] ?? 0,
       billedDate: r.billed_date ? String(r.billed_date).slice(0, 10) : null, insurancePaid: !!r.insurance_paid,
       paidDate: r.paid_date ? String(r.paid_date).slice(0, 10) : null,
       insuranceDisposition: adj[r.id as string]?.disposition ?? null, insuranceCollected: adj[r.id as string]?.collected ?? null,
@@ -1069,6 +1088,71 @@ export async function markCopayCollected(id: string, amount: number, date: strin
   s.copayPaidDate = date;
   writeJson(SESS_FILE, all);
   return true;
+}
+
+const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+// The discount column is optional (self-heals on first write), like copay_paid_date.
+async function ensureDiscountColumn(sql: Awaited<ReturnType<typeof pg>>): Promise<void> {
+  try { await sql`ALTER TABLE billing_sessions ADD COLUMN IF NOT EXISTS discount_amount NUMERIC`; } catch { /* ignore */ }
+}
+
+/** Record a client payment against an outstanding session (ADDITIVE — adds to
+ *  what's already collected, so partial payments accumulate and the remainder
+ *  stays owed). Works for an insured co-pay or a self-pay balance; books the
+ *  money to `date`. Returns the amount actually applied (capped at what's owed). */
+export async function applyClientPayment(id: string, amountReceived: number, date: string | null): Promise<number> {
+  const s = await getSession(id);
+  if (!s) return 0;
+  const add = Math.max(0, r2(amountReceived));
+  if (add <= 0) return 0;
+  if (s.insurerId) {
+    const cap = Math.max(0, r2((s.copayDue || 0) - (s.discountAmount || 0)));
+    const next = Math.min(cap, r2((s.copayCollected || 0) + add));
+    const ok = await markCopayCollected(id, next, date);
+    return ok ? r2(next - (s.copayCollected || 0)) : 0;
+  }
+  if (s.selfPayStatus !== "owing") return 0; // nothing owed on a paid/waived self-pay visit
+  const cap = Math.max(0, r2((s.totalCost || 0) - (s.discountAmount || 0)));
+  const next = Math.min(cap, r2((s.copayCollected || 0) + add));
+  const applied = r2(next - (s.copayCollected || 0));
+  if (usePostgres) {
+    const sql = await pg();
+    const res = (await sql`UPDATE billing_sessions SET copay_collected = ${next}, paid_date = ${date} WHERE id = ${id} RETURNING id`) as { id: string }[];
+    return res.length > 0 ? applied : 0;
+  }
+  const all = readJson<StoredSession[]>(SESS_FILE, []);
+  const st = all.find((x) => x.id === id);
+  if (!st) return 0;
+  st.copayCollected = next; st.paidDate = date;
+  writeJson(SESS_FILE, all);
+  return applied;
+}
+
+/** Forgive part or all of what a client still owes on a session, as a DISCOUNT
+ *  (a write-down). ADDITIVE and capped at the remaining owed. Never counted as
+ *  cash collected, revenue, or payout. Returns the amount actually forgiven. */
+export async function applyClientDiscount(id: string, amount: number): Promise<number> {
+  const s = await getSession(id);
+  if (!s) return 0;
+  const owedNow = s.insurerId
+    ? (s.selfPayStatus === "waived" ? 0 : Math.max(0, r2((s.copayDue || 0) - (s.copayCollected || 0) - (s.discountAmount || 0))))
+    : (s.selfPayStatus === "owing" ? Math.max(0, r2((s.totalCost || 0) - (s.copayCollected || 0) - (s.discountAmount || 0))) : 0);
+  const add = Math.min(owedNow, Math.max(0, r2(amount)));
+  if (add <= 0) return 0;
+  const next = r2((s.discountAmount || 0) + add);
+  if (usePostgres) {
+    const sql = await pg();
+    await ensureDiscountColumn(sql);
+    const res = (await sql`UPDATE billing_sessions SET discount_amount = ${next} WHERE id = ${id} RETURNING id`) as { id: string }[];
+    return res.length > 0 ? add : 0;
+  }
+  const all = readJson<StoredSession[]>(SESS_FILE, []);
+  const st = all.find((x) => x.id === id);
+  if (!st) return 0;
+  st.discountAmount = next;
+  writeJson(SESS_FILE, all);
+  return add;
 }
 
 /** Edit a logged session (fix a mistake). Updates the money-bearing fields; the

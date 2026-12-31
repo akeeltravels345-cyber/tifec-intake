@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
 import { getClinician } from "@/lib/clinicians";
-import { buildSections, fieldVisible, templateLabel } from "@/lib/forms";
+import { buildSections, fieldVisible, templateLabel, OTHER_INSURER } from "@/lib/forms";
 import { encrypt, secureToken, randomId } from "@/lib/crypto";
 import { insertSubmission } from "@/lib/db";
-import { addClients, type ClientInput } from "@/lib/clients";
+import { addClients, linkPartners, type ClientInput } from "@/lib/clients";
 import type { ClientProfile } from "@/lib/clients";
+import { listInsurers } from "@/lib/billing";
+import { matchInsurer } from "@/lib/arReport";
 import { sendNotification } from "@/lib/email";
 import { getAppointmentByCoupleId, listAppointmentTypes } from "@/lib/scheduling";
 import { sendIntakeInvite } from "@/lib/bookingCore";
@@ -19,12 +21,50 @@ const splitName = (full: string): { first: string; last: string } => {
   return p.length <= 1 ? { first: p[0] ?? "", last: "" } : { first: p[0], last: p.slice(1).join(" ") };
 };
 
+/** The insurance a client declared on intake, mapped onto a client record: the
+ *  practice insurer their typed company resolves to (so billing prefills it) and
+ *  the member ID / insured details that feed claims (CMS-1500) and authorizations.
+ *  Returns null when they aren't using insurance, so nothing is touched. */
+type ParsedInsurance = { insurerId: string | null; insurance?: NonNullable<ClientProfile["insurance"]> };
+function parseInsurance(a: Record<string, string>, insurers: { id: string; name: string }[]): ParsedInsurance | null {
+  if ((a.use_insurance || "").trim() !== "Yes") return null;
+  const insurance: NonNullable<ClientProfile["insurance"]> = {};
+  const memberId = (a.insurance_policy_id || "").trim();
+  if (memberId) insurance.memberId = memberId;
+  // When the client isn't the policy holder, the policy holder is the insured.
+  if ((a.is_policy_holder || "").trim() === "No") {
+    const holder = (a.policy_holder_name || "").trim();
+    if (holder) { const { first, last } = splitName(holder); if (first) insurance.insuredFirst = first; if (last) insurance.insuredLast = last; }
+    const hdob = (a.policy_holder_dob || "").trim();
+    if (hdob) insurance.insuredDob = hdob;
+  }
+  // Insurer may come from the dropdown (an exact practice-insurer name) or, when
+  // the client picked "Other", from the free-text fallback. Match it to a real
+  // practice insurer (same matcher the billing import uses). No match -> insurerId
+  // stays null; the member ID is still saved and the typed name stays on the
+  // submission for staff to reconcile.
+  const company =
+    (a.insurance_company || "").trim() === OTHER_INSURER
+      ? (a.insurance_company_other || "").trim()
+      : (a.insurance_company || "").trim();
+  const insurerId = matchInsurer(company || null, insurers)?.id ?? null;
+  return { insurerId, insurance: Object.keys(insurance).length ? insurance : undefined };
+}
+
 /** Turn an intake submission into the client(s) it's for, so a new intake for
  *  someone not yet on file auto-creates their client record (and an existing
  *  person just links). Handles the individual form and both people on a couples
  *  form. Only maps what intake reliably carries; the biller enriches the rest. */
-function clientsFromAnswers(a: Record<string, string>): ClientInput[] {
-  const mk = (name?: string, email?: string): ClientInput | null => {
+async function clientsFromAnswers(a: Record<string, string>): Promise<ClientInput[]> {
+  // The practice's insurers, to resolve the typed company name. Best-effort:
+  // if this read fails, insurance just isn't matched (member ID is still kept).
+  let insurers: { id: string; name: string }[] = [];
+  try { insurers = await listInsurers(); } catch { insurers = []; }
+  // Insurance belongs to the primary client only (not couples partners, who each
+  // have their own policy the biller sets).
+  const primaryInsurance = parseInsurance(a, insurers);
+
+  const mk = (name?: string, email?: string, ins?: ParsedInsurance | null): ClientInput | null => {
     if (!name || !name.trim()) return null;
     const { first, last } = splitName(name);
     const profile: ClientProfile = {};
@@ -36,10 +76,11 @@ function clientsFromAnswers(a: Record<string, string>): ClientInput[] {
     // Intake keeps address as one free-text field; drop it in line 1 so the biller
     // sees it, rather than guessing at street/city/postal splits.
     if (a.address && String(a.address).trim()) profile.address = { line1: String(a.address).trim() };
-    return { first, last, insurerId: null, profile };
+    if (ins?.insurance) profile.insurance = ins.insurance;
+    return { first, last, insurerId: ins?.insurerId ?? null, profile };
   };
   const out: ClientInput[] = [];
-  for (const c of [mk(a.full_name, a.email), mk(a.his_name, a.his_email), mk(a.hers_name, a.hers_email)]) if (c) out.push(c);
+  for (const c of [mk(a.full_name, a.email, primaryInsurance), mk(a.his_name, a.his_email, null), mk(a.hers_name, a.hers_email, null)]) if (c) out.push(c);
   return out;
 }
 
@@ -60,12 +101,14 @@ async function invitePartnersToDsm5(
   ].filter((p) => p.name && p.email);
   if (partners.length === 0) return;
 
-  // Who booked? They already received their DSM-5 at booking, so skip them.
-  let bookerEmail = "", serviceName = "your appointment", whenText = "";
+  // Who booked, and who was captured as the partner at booking? Both already got
+  // their DSM-5 at booking, so skip them to avoid a duplicate invite.
+  let bookerEmail = "", partnerBookedEmail = "", serviceName = "your appointment", whenText = "";
   if (coupleId) {
     const appt = await getAppointmentByCoupleId(coupleId);
     if (appt) {
       bookerEmail = (appt.clientEmail || "").trim().toLowerCase();
+      partnerBookedEmail = ((appt.answers || []).find((a) => a.questionId === "_partner_email")?.value || "").trim().toLowerCase();
       const type = (await listAppointmentTypes()).find((t) => t.id === appt.typeId);
       serviceName = type?.name || serviceName;
       whenText = appt.startAt ? caymanWhen(appt.startAt) : "";
@@ -73,7 +116,9 @@ async function invitePartnersToDsm5(
   }
 
   for (const p of partners) {
-    if (bookerEmail && p.email.toLowerCase() === bookerEmail) continue; // booker already invited
+    const pe = p.email.toLowerCase();
+    if (bookerEmail && pe === bookerEmail) continue; // booker already invited
+    if (partnerBookedEmail && pe === partnerBookedEmail) continue; // partner invited at booking
     const { first, last } = splitName(p.name);
     try {
       const hits = await findIntakeForClient(first, last, undefined, p.email);
@@ -164,8 +209,19 @@ export async function POST(req: Request) {
   // for and link them to the clinician. Best-effort — a hiccup here must never
   // fail or slow the client's submission (which is already safely saved).
   try {
-    const inputs = clientsFromAnswers(answers);
-    if (inputs.length) await addClients(clinician.id, inputs);
+    const inputs = await clientsFromAnswers(answers);
+    if (inputs.length) {
+      const { ids } = await addClients(clinician.id, inputs);
+      // Couples intake carries both partners — link the two records to each other
+      // so either profile shows (and links to) their partner. Match by each
+      // partner's own email so linking is correct regardless of input order.
+      if (formKey === "couples") {
+        const idByEmail = (em: string) => { if (!em) return null; const i = inputs.findIndex((x) => (x.profile?.email || "").toLowerCase() === em); return i >= 0 ? ids[i] : null; };
+        const hisId = idByEmail((answers.his_email || "").trim().toLowerCase());
+        const herId = idByEmail((answers.hers_email || "").trim().toLowerCase());
+        if (hisId && herId) await linkPartners(hisId, herId);
+      }
+    }
   } catch (err) {
     console.error("intake -> client sync failed:", err);
   }

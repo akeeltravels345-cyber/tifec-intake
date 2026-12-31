@@ -8,8 +8,40 @@
 
 import type { BillingSession, ProviderConfig } from "./billing";
 import type { ClientProfile } from "./clients";
+import { isCaymanHoliday } from "./caymanHolidays";
 
 export const CMS_LINES_PER_FORM = 6;
+
+// Payers that accept only ONE CPT code per day per client (Aetna, Britcay, One
+// Health). For these, a client seen once with several codes can't put them all
+// on one dated claim: each code becomes its OWN single-line claim form, and the
+// extra codes are backdated to earlier working days so no two share a date.
+// Matched by substring on the payer name (handles "Aetna Global", "BritCay A&H",
+// "One Health Insurance", etc.). Add payers here as their rules arrive.
+const ONE_CODE_PER_DAY_PAYERS = ["AETNA", "BRITCAY", "ONE HEALTH"];
+export function isOneCodePerDayPayer(payerName: string): boolean {
+  const n = (payerName || "").trim().toUpperCase();
+  return ONE_CODE_PER_DAY_PAYERS.some((p) => n.includes(p));
+}
+
+/** ISO YYYY-MM-DD → the previous calendar day (UTC math, no TZ drift). */
+function prevIsoDay(iso: string): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  dt.setUTCDate(dt.getUTCDate() - 1);
+  return dt.toISOString().slice(0, 10);
+}
+/** Saturday/Sunday for an ISO date. */
+function isWeekendIso(iso: string): boolean {
+  const [y, m, d] = iso.split("-").map(Number);
+  const wd = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  return wd === 0 || wd === 6;
+}
+/** A backdated day is unusable if it's a weekend, a Cayman public holiday, or
+ *  already taken by another line for this client+payer. */
+function unusableBackdate(iso: string, taken: Set<string>): boolean {
+  return isWeekendIso(iso) || isCaymanHoliday(iso) || taken.has(iso);
+}
 
 /** ISO YYYY-MM-DD → MM/DD/YY as the form prints dates. */
 export function mdy(iso?: string): string {
@@ -125,28 +157,67 @@ export function buildClaimForms(
   const forms: ClaimForm[] = [];
   for (const [insurerId, group] of byPayer) {
     const sorted = [...group].sort((a, b) => a.dateOfService.localeCompare(b.dateOfService));
-    // Expand every session to its per-code service lines first, THEN paginate by 6.
-    const allLines = sorted.flatMap((s) => sessionLines(s, r, dxPointer));
-    const pages = Math.max(1, Math.ceil(allLines.length / CMS_LINES_PER_FORM));
+    const payerName = r.insName(insurerId);
     const carrierCode = r.carrierCode?.(insurerId) ?? "";
-    for (let page = 0; page < pages; page++) {
-      const lines = allLines.slice(page * CMS_LINES_PER_FORM, (page + 1) * CMS_LINES_PER_FORM);
+
+    // Build one ClaimForm from a set of service lines (shared by both layouts).
+    const makeForm = (lines: ClaimLine[], page: number, pages: number, key: string): ClaimForm => {
       const total = r2(lines.reduce((t, l) => t + l.charge, 0));
-      forms.push({
-        key: `${insurerId}-${page}`,
-        payerName: r.insName(insurerId), carrierCode,
-        page: page + 1, pages,
+      return {
+        key, payerName, carrierCode, page, pages,
         patientName, insuredName,
         dob: mdy(p.dob), sex: p.sex, relationship: p.insurance?.relationship ?? "self",
         insuredDob: mdy(selfInsured ? p.dob : p.insurance?.insuredDob), insuredSex,
         memberId: p.insurance?.memberId, groupNo: p.insurance?.groupNo,
-        planName: p.insurance?.planName || r.insName(insurerId),
+        planName: p.insurance?.planName || payerName,
         address, phone: p.phone, patientAddr, insuredAddr,
         diagnosis: dx,
         lines,
         total, amountPaid: 0, balanceDue: total,
         signature: lines[0] ? lines[0].renderingName : "",
-      });
+      };
+    };
+
+    // One-code-per-day payers: each service line becomes its OWN standalone claim
+    // form, with codes on the same real date spread backward over working days so
+    // no two claims share a date of service. The first code keeps the real date
+    // (even a weekend session is a real session); the rest step back, skipping
+    // weekends, Cayman holidays, and any date already used for this client+payer.
+    if (isOneCodePerDayPayer(payerName)) {
+      const byDate = new Map<string, ClaimLine[]>();
+      for (const s of sorted) {
+        const ls = sessionLines(s, r, dxPointer);
+        if (!byDate.has(s.dateOfService)) byDate.set(s.dateOfService, []);
+        byDate.get(s.dateOfService)!.push(...ls);
+      }
+      const taken = new Set<string>();
+      const spread: ClaimLine[] = [];
+      // Ascending real-date order: earlier dates claim their day first, so later
+      // dates' backdating simply skips any day already taken (no collisions).
+      for (const iso of [...byDate.keys()].sort()) {
+        const ls = byDate.get(iso)!;
+        let cursor = iso; // the real date for the first line
+        ls.forEach((line, i) => {
+          let dateIso = iso;
+          if (i > 0) {
+            cursor = prevIsoDay(cursor);
+            while (unusableBackdate(cursor, taken)) cursor = prevIsoDay(cursor);
+            dateIso = cursor;
+          }
+          taken.add(dateIso);
+          spread.push({ ...line, date: mdy(dateIso) });
+        });
+      }
+      spread.forEach((line, i) => forms.push(makeForm([line], 1, 1, `${insurerId}-oc-${i}`)));
+      continue;
+    }
+
+    // Normal payers: expand every session to per-code lines, THEN paginate by 6.
+    const allLines = sorted.flatMap((s) => sessionLines(s, r, dxPointer));
+    const pages = Math.max(1, Math.ceil(allLines.length / CMS_LINES_PER_FORM));
+    for (let page = 0; page < pages; page++) {
+      const lines = allLines.slice(page * CMS_LINES_PER_FORM, (page + 1) * CMS_LINES_PER_FORM);
+      forms.push(makeForm(lines, page + 1, pages, `${insurerId}-${page}`));
     }
   }
   return forms;

@@ -4,7 +4,7 @@ import { isSystemAdmin, canTreatClients, CLINICIANS, getClinician, type Clinicia
 import {
   listAppointments, createAppointment, updateAppointment, deleteAppointment,
   createRecurring, createDayBlocks, deleteSeriesFrom, getAppointment, getAvailability, listAppointmentTypes,
-  hasEarlierAppointment,
+  hasEarlierAppointment, emailForName,
   type Appointment,
 } from "@/lib/scheduling";
 import { externalBusyIntervals } from "@/lib/externalBusy";
@@ -13,7 +13,7 @@ import { maybeBridgeSeen } from "@/lib/schedulingBridge";
 import { createVideoLink, cancelVideoLink, hasGoogleConnection, upsertGoogleEvent, deleteGoogleEvent } from "@/lib/videoConnections";
 import { sendBookingConfirmation, sendIntakeInvite } from "@/lib/bookingCore";
 import { assessClientIntake, intakeLinkPath, formShortLabel } from "@/lib/intakeRouting";
-import { clientInSystem } from "@/lib/clients";
+import { clientInSystem, findClientByName } from "@/lib/clients";
 import { notifyClinician } from "@/lib/notifications";
 import { caymanWhen } from "@/lib/caymanTime";
 import { portalToken } from "@/lib/portalAuth";
@@ -23,7 +23,14 @@ export const dynamic = "force-dynamic";
 
 // A staff-booked appointment can email the client the same "you're booked"
 // confirmation (and any required intake) that a public booking sends. Best-effort.
-async function notifyClientOfBooking(appt: Appointment, origin: string): Promise<string[]> {
+async function notifyClientOfBooking(
+  appt: Appointment,
+  origin: string,
+  // When this booking is one of a recurring series, pass every session's pretty
+  // date so the client gets ONE confirmation listing them all (with a recurring
+  // calendar invite) instead of a confirmation for only the first occurrence.
+  series?: { dates: string[]; skipped?: string[]; recurrence?: { everyDays: number; count: number } },
+): Promise<string[]> {
   if (appt.kind === "block" || !appt.clientEmail) return [];
   const type = (await listAppointmentTypes()).find((t) => t.id === appt.typeId);
   const clinicianName = getClinician(appt.clinicianId)?.name || "your clinician";
@@ -41,15 +48,18 @@ async function notifyClientOfBooking(appt: Appointment, origin: string): Promise
   const coupleId = needsIntake && missingForms.includes("couples") ? (appt.coupleId || randomBytes(6).toString("hex")) : undefined;
   if (needsIntake) {
     const forms = missingForms.map((form) => ({ form, url: `${origin}${intakeLinkPath(appt.clinicianId, form, coupleId)}` }));
-    await sendIntakeInvite({ to: appt.clientEmail, clientName: appt.clientName, clinicianName, clinicianEmail: getClinician(appt.clinicianId)?.email, serviceName: type?.name || "your appointment", whenText: caymanWhen(appt.startAt), forms });
+    await sendIntakeInvite({ to: appt.clientEmail, clientName: appt.clientName, clinicianName, clinicianEmail: getClinician(appt.clinicianId)?.email, serviceName: type?.name || "your appointment", whenText: caymanWhen(appt.startAt), forms, clientId: appt.clientId });
   }
   await sendBookingConfirmation({
     id: appt.id, startAt: appt.startAt, endAt: appt.endAt,
-    to: appt.clientEmail, clientName: appt.clientName, serviceName: type?.name || "your appointment", clinicianName, clinicianEmail: getClinician(appt.clinicianId)?.email,
+    to: appt.clientEmail, clientName: appt.clientName, serviceName: type?.name || "your appointment", clinicianName, clinicianEmail: getClinician(appt.clinicianId)?.email, clientId: appt.clientId,
     whenText: caymanWhen(appt.startAt), mode: appt.mode, locationOrLink: appt.locationOrLink,
     manageUrl: `${origin}/book/manage?preview=peek&id=${appt.id}`,
     portalUrl: `${origin}/portal/${portalToken(appt.clientEmail)}`,
     intakeForms: needsIntake ? missingForms.map((f) => formShortLabel(f)) : [],
+    seriesDates: series?.dates,
+    skippedDates: series?.skipped,
+    recurrence: series?.recurrence,
   });
   return needsIntake ? missingForms.map((f) => formShortLabel(f)) : [];
 }
@@ -180,6 +190,19 @@ export async function POST(req: Request) {
       }
       const base = { ...body, clinicianId, createdBy: me.id, source: "staff" } as Record<string, unknown>;
       delete base.repeatEveryDays; delete base.repeatCount; delete base.repeatUntil;
+      // Clinicians often book a known client by name and skip the email, so the
+      // client never gets their confirmation or reminders. Auto-fill it from an
+      // EXISTING record: the client hub first (also links the hub id), then a past
+      // booking under the same name. READ-ONLY lookups — this never creates a
+      // client. Only fills on an unambiguous match (one email on file).
+      if (body.kind !== "block" && !String(base.clientEmail || "").trim()) {
+        const nm = String(body.clientName || "").trim();
+        if (nm) {
+          const hit = await findClientByName(nm);
+          if (hit?.email) { base.clientEmail = hit.email; if (!String(base.clientId || "")) base.clientId = hit.id; }
+          else { const em = await emailForName(nm); if (em) base.clientEmail = em; }
+        }
+      }
       // Block off whole days across a date range (e.g. a vacation): one full-day
       // block per day, so every day in the range stops taking bookings.
       if (body.kind === "block" && body.allDay && body.blockThrough) {
@@ -208,7 +231,16 @@ export async function POST(req: Request) {
       if (everyDays > 0 && count > 1) {
         const { created, skipped } = await createRecurring(base as never, everyDays, count);
         const withVideo = await Promise.all(created.map((a) => attachVideo(a)));
-        if (notify && withVideo[0]) { try { await notifyClientOfBooking(withVideo[0], origin); } catch (e) { console.error("staff booking email failed", e); } }
+        // One confirmation covering the WHOLE series, so the client sees every
+        // session (not just the first) and gets a recurring calendar invite.
+        if (notify && withVideo[0]) {
+          const series = {
+            dates: withVideo.map((a) => caymanWhen(a.startAt)),
+            skipped: skipped.map((s) => caymanWhen(s)),
+            recurrence: { everyDays, count: withVideo.length },
+          };
+          try { await notifyClientOfBooking(withVideo[0], origin, series); } catch (e) { console.error("staff booking email failed", e); }
+        }
         if (withVideo[0]) await notifyClinicianOfAppt(withVideo[0], "booking", me.id);
         return NextResponse.json({ ok: true, appointment: withVideo[0], count: withVideo.length, skipped: skipped.length });
       }
@@ -239,7 +271,7 @@ export async function POST(req: Request) {
       try {
         await sendBookingConfirmation({
           id: appt.id, startAt: appt.startAt, endAt: appt.endAt,
-          to: appt.clientEmail, clientName: appt.clientName, serviceName: type?.name || "your appointment", clinicianName, clinicianEmail: getClinician(appt.clinicianId)?.email,
+          to: appt.clientEmail, clientName: appt.clientName, serviceName: type?.name || "your appointment", clinicianName, clinicianEmail: getClinician(appt.clinicianId)?.email, clientId: appt.clientId,
           whenText: caymanWhen(appt.startAt), mode: appt.mode, locationOrLink: appt.locationOrLink,
           manageUrl: `${origin}/book/manage?preview=peek&id=${appt.id}`,
           portalUrl: `${origin}/portal/${portalToken(appt.clientEmail)}`,
@@ -313,7 +345,7 @@ export async function POST(req: Request) {
         try {
           await sendBookingConfirmation({
             id: appt.id, startAt: appt.startAt, endAt: appt.endAt,
-            to: appt.clientEmail, clientName: appt.clientName, serviceName: type?.name || "your appointment", clinicianName, clinicianEmail: getClinician(appt.clinicianId)?.email,
+            to: appt.clientEmail, clientName: appt.clientName, serviceName: type?.name || "your appointment", clinicianName, clinicianEmail: getClinician(appt.clinicianId)?.email, clientId: appt.clientId,
             whenText: caymanWhen(appt.startAt), mode: appt.mode, locationOrLink: appt.locationOrLink,
             manageUrl: `${origin}/book/manage?preview=peek&id=${appt.id}`,
             portalUrl: `${origin}/portal/${portalToken(appt.clientEmail)}`,
@@ -359,7 +391,7 @@ export async function POST(req: Request) {
         await notifyClientReschedule({
           to: appt.clientEmail, clientName: appt.clientName, serviceName: type?.name || "Appointment",
           clinicianName: getClinician(appt.clinicianId)?.name || "your clinician", clinicianEmail: getClinician(appt.clinicianId)?.email,
-          id: appt.id, startAt: appt.startAt, endAt: appt.endAt, location: loc,
+          id: appt.id, startAt: appt.startAt, endAt: appt.endAt, location: loc, clientId: appt.clientId,
         });
       }
       // Cancelling frees the Zoom / Meet meeting and removes the Google event.
@@ -400,7 +432,7 @@ export async function POST(req: Request) {
           to: existing.clientEmail, clientName: existing.clientName,
           serviceName: type?.name || "appointment", clinicianName: getClinician(existing.clinicianId)?.name || "your clinician",
           clinicianId: existing.clinicianId, typeId: existing.typeId, origin, wasStartAt: existing.startAt,
-          message: typeof body.message === "string" ? body.message : undefined,
+          message: typeof body.message === "string" ? body.message : undefined, clientId: existing.clientId,
         });
         emailed = true;
       }

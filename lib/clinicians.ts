@@ -465,18 +465,48 @@ export const CLINICIANS: Clinician[] = [
     test: true,           // opens the schedule + video-connection gates for it
     privateBooking: true, // allow booking it by direct link (for end-to-end calendar testing)
   },
+  // DEMO / TRAINING clinician. A FULL treating clinician (NOT intakeHidden) with
+  // billing access, so when staff sign in to train, the menu, scheduling and every
+  // screen look EXACTLY like a real clinician's. The Setup "Add sample clients"
+  // seeder assigns the fake Sample- clients to this account, so it shows only demo
+  // clients and never real PHI. It is kept OFF the public booking page by an id
+  // check in isPublicBookable below (so it never shows to real website visitors).
+  // Set its login from the admin area, then remove the samples afterward.
+  {
+    id: "demo-clinician",
+    billingBeta: true,
+    name: "Demo Clinician",
+    credentials: "Training account",
+    email: "demo@demopractice.com",
+    forms: ["individual", "couples", "dsm5-level1-adult", "child-intake", "psychoed-intake"],
+    extraSections: [],
+  },
 ];
+
+/** The on-screen training account (see CLINICIANS). A full treating clinician for
+ *  fidelity, but never offered to real clients on the public booking page. */
+export const DEMO_CLINICIAN_ID = "demo-clinician";
 
 export function getClinician(id: string): Clinician | undefined {
   return CLINICIANS.find((c) => c.id === id);
 }
 
 /** Shown in the public booking picker and included in the "any available" pool. */
-export const isPublicBookable = (c: Clinician): boolean => !c.intakeHidden && c.contact !== "biller";
+export const isPublicBookable = (c: Clinician): boolean => c.id !== DEMO_CLINICIAN_ID && !c.intakeHidden && c.contact !== "biller";
 /** Can be booked at all — public clinicians plus private-link-only ones (Nick). */
 export const isBookableClinician = (c: Clinician): boolean => isPublicBookable(c) || !!c.privateBooking;
 /** The public list for the booking picker. */
 export const publicBookableClinicians = (): Clinician[] => CLINICIANS.filter(isPublicBookable);
+
+/** The free introductory consultation is offered by the clinical leads only, not
+ *  by every bookable clinician. These ids are kept off the free-consult clinician
+ *  picker AND out of its "any available" pool, so they are never offered or
+ *  auto-matched for a consult (ordinary paid services are unaffected). */
+const NO_FREE_CONSULT_IDS = new Set<string>(["joan-latty", "sofia-hamilton"]);
+/** True if this clinician takes the free introductory consultation. */
+export const offersFreeConsult = (c: Clinician): boolean => !NO_FREE_CONSULT_IDS.has(c.id);
+/** True if an appointment type's name is the free introductory consultation. */
+export const isFreeConsultName = (name: string): boolean => /free\s*online\s*consult/i.test(name || "");
 
 /** The system/builder administrator (contact === "admin", e.g. Akeel) — the
  *  only admin who gets the developer/system tools (data cleanup, email log,

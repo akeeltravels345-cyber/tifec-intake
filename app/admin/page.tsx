@@ -9,6 +9,8 @@ import {
   getSubmissionsByClinician,
 } from "@/lib/db";
 import { listFeedback } from "@/lib/feedback";
+import { listAutofix } from "@/lib/autofix";
+import AutofixPanel, { type AutofixItem } from "@/components/admin/AutofixPanel";
 import LogoutButton from "@/components/LogoutButton";
 import IdleLogoutForUser from "@/components/IdleLogoutForUser";
 import ImportIntakeEmails from "@/components/ImportIntakeEmails";
@@ -136,6 +138,11 @@ export default async function AdminPage({
   const practicumClinicians = CLINICIANS.filter((c) => c.practicum).map((c) => ({ id: c.id, name: c.name }));
 
   const sidebar = await getSidebarData(me!);
+  const pendingFixes: AutofixItem[] = (await listAutofix("pending")).map((f) => ({
+    id: f.id, crashPath: f.crashPath, title: f.title, summary: f.summary,
+    prUrl: f.prUrl, prNumber: f.prNumber, createdAt: f.createdAt,
+  }));
+
   return (
     <div className="biz">
       <UnifiedSidebar data={sidebar} isDev={devMode()} />
@@ -157,6 +164,8 @@ export default async function AdminPage({
           </div>
         </div>
       </div>
+
+      <AutofixPanel fixes={pendingFixes} />
 
       <div className="stat-grid">
         <div className="stat s-new"><div className="stat-num">{counts.new}</div><div className="stat-label">New</div></div>

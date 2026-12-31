@@ -12,6 +12,7 @@ import fs from "fs";
 import path from "path";
 import { randomId } from "./crypto";
 import { externalBusyIntervals } from "./externalBusy";
+import { isCaymanHoliday } from "./caymanHolidays";
 
 export type AppointmentMode = "in_person" | "virtual" | "either";
 
@@ -504,6 +505,22 @@ export async function hasEarlierAppointment(
   });
 }
 
+// The email this person used on a PAST booking, matched by name. For auto-filling
+// a staff booking where the clinician left the email blank, when the person isn't
+// in the client hub but has booked online before. Returns the most recent email
+// on file for that name; null if none. Read-only, never creates anything.
+export async function emailForName(name: string): Promise<string | null> {
+  const norm = (s?: string) => (s || "").toLowerCase().replace(/\s+/g, " ").trim();
+  const key = norm(name);
+  if (!key) return null;
+  let all: Appointment[];
+  try { all = await listAppointments({}); } catch { return null; }
+  const matches = all
+    .filter((a) => a.kind === "appointment" && norm(a.clientName) === key && (a.clientEmail || "").trim())
+    .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
+  return matches[0]?.clientEmail.trim() || null;
+}
+
 // Find the booking a couples intake belongs to (both carry the same couple_id).
 // Used to learn who booked, so the partner's screening can skip them.
 export async function getAppointmentByCoupleId(coupleId: string): Promise<Appointment | null> {
@@ -810,6 +827,7 @@ function workingBlocksForAvail(av: ClinicianAvailability, dateStr: string): { s:
 /** Open start times (Cayman minutes) for one clinician on one date, honouring
  *  their hours, existing appointments, min-notice, and max-per-day. */
 export async function availableSlots(clinicianId: string, dateStr: string, durationMin: number, nowMs = Date.now(), bufBefore = 0, bufAfter = 0): Promise<number[]> {
+  if (isCaymanHoliday(dateStr)) return []; // Cayman public holiday: closed to booking
   const av = await getAvailability(clinicianId);
   const blocks = workingBlocksForAvail(av, dateStr);
   if (!blocks.length) return [];
@@ -872,6 +890,7 @@ export interface GroupSlot { minute: number; clinicianId: string; apptId: string
 
 /** Future, non-full group sessions of one type for one clinician on a Cayman day. */
 export async function groupSessionSlots(clinicianId: string, typeId: string, dateStr: string, nowMs = Date.now()): Promise<GroupSlot[]> {
+  if (isCaymanHoliday(dateStr)) return []; // Cayman public holiday: closed to booking
   const appts = await listAppointments({ clinicianId, from: utcAtCayMidnightStr(dateStr), to: utcAtCayMidnightStr(addDaysStr(dateStr, 1)) });
   return appts
     .filter((a) => a.kind === "appointment" && a.status !== "cancelled" && a.typeId === typeId && a.capacity > 1)
@@ -900,7 +919,11 @@ export async function joinGroupSession(apptId: string, attendee: { name: string;
   if (!a || a.kind !== "appointment" || a.capacity <= 1 || a.status === "cancelled") return { ok: false, reason: "not_found" };
   if (a.attendees.length >= a.capacity) return { ok: false, reason: "full" };
   const email = attendee.email.trim().toLowerCase();
-  if (email && a.attendees.some((x) => x.email.trim().toLowerCase() === email)) return { ok: false, reason: "duplicate" };
+  // Dedup on name + email, not email alone: a parent registering two children
+  // (e.g. siblings) shares one contact email but each child is a distinct seat.
+  // The same person booked twice (same name + email) is still refused.
+  const nameKey = attendee.name.trim().toLowerCase().replace(/\s+/g, " ");
+  if (email && a.attendees.some((x) => x.email.trim().toLowerCase() === email && x.name.trim().toLowerCase().replace(/\s+/g, " ") === nameKey)) return { ok: false, reason: "duplicate" };
   const next = [...a.attendees, { name: attendee.name.trim(), email: attendee.email.trim(), phone: (attendee.phone || "").trim() }];
   const appt = await updateAppointment(apptId, { attendees: next } as never);
   return appt ? { ok: true, appt } : { ok: false, reason: "not_found" };
@@ -1028,7 +1051,9 @@ export async function monthlyCapacityMinutes(clinicianIds: string[], year: numbe
 
 // =============================================================================
 // Waitlist — when a client can't find a time (or a group is full), they join a
-// list; staff work it and reach out when a slot frees. (No auto-email yet.)
+// list. When a matching slot frees (a cancellation), everyone matching is emailed
+// a one-tap claim link automatically (see lib/waitlistOffers + schedulingEmails);
+// staff can also work the list by hand. Status flows waiting -> offered -> booked.
 //   Postgres: scheduling_waitlist   Local: data/scheduling-waitlist.local.json
 // =============================================================================
 

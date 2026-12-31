@@ -8,7 +8,7 @@ import { computeCopay } from "@/lib/billingCalc";
 interface InsurerOpt { id: string; name: string; copayType: "none" | "fixed" | "percentage"; copayRate: number; benefitRunOut?: "fullyCovered" | "clientPays" | "pause"; }
 interface CptVar { label: string; minutes: number; fee: number; }
 interface CptOpt { code: string; description: string; fee: number; hrs: number; variants?: CptVar[]; }
-interface ClientOpt { id?: string | null; first: string; last: string; insurerId: string | null; lastVisit: string; visits: number; referralEnd?: string | null; remainingBenefit?: number; }
+interface ClientOpt { id?: string | null; first: string; last: string; insurerId: string | null; lastVisit: string; visits: number; referralEnd?: string | null; remainingBenefit?: number; hasDiagnosis?: boolean; }
 const clientKey = (f: string, l: string) => `${f}|${l}`.toLowerCase().trim();
 
 const money = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -43,6 +43,7 @@ export default function SessionForm({ insurers, cptCodes, clients = [], forClini
   const [first, setFirst] = useState(prefill?.first ?? "");
   const [last, setLast] = useState(prefill?.last ?? "");
   const [dob, setDob] = useState(prefill?.dob ?? "");        // new client's date of birth (for the 1500)
+  const [dx, setDx] = useState("");                          // new client's ICD-10 diagnosis (box 21); new clients only
   const [pickedId, setPickedId] = useState<string | null>(prefill?.clientId ?? null);
   const [pickedReferralEnd, setPickedReferralEnd] = useState<string | null>(null);
   const [picked, setPicked] = useState(prefill?.returning ? clientKey(prefill.first, prefill.last) : "");
@@ -89,7 +90,7 @@ export default function SessionForm({ insurers, cptCodes, clients = [], forClini
    *  across (e.g. picking someone, then typing a different new name). */
   function switchMode(next: "returning" | "new") {
     if (next === mode) return;
-    setMode(next); setPicked(""); setPickedId(null); setPickedReferralEnd(null); setFirst(""); setLast(""); setDob(""); setInsurerId(""); setPayMode("upfront"); resetCopay(); setSearch("");
+    setMode(next); setPicked(""); setPickedId(null); setPickedReferralEnd(null); setFirst(""); setLast(""); setDob(""); setDx(""); setInsurerId(""); setPayMode("upfront"); resetCopay(); setSearch("");
   }
   const [dos, setDos] = useState(prefill?.date || today);
   const [insurerId, setInsurerId] = useState(prefill?.insurerId ?? "");
@@ -210,7 +211,7 @@ export default function SessionForm({ insurers, cptCodes, clients = [], forClini
     try {
       const res = await fetch("/api/billing/sessions", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ clientFirst: first.trim(), clientLast: last.trim(), clientId: mode === "returning" ? pickedId : null, dob: mode === "new" && dob ? dob : null, insurerId: insurerId || null, dateOfService: dos, cptCodes: expandedCodes, durationHours: duration, totalCost: chargedTotal, copayCollected: payMode === "insurance" ? copayCollected : (payMode === "upfront" && selfPay === "owing" ? Number(collectedNow) || 0 : 0), copayDue: payMode === "insurance" ? copayDue : 0, selfPayStatus: payMode === "probono" ? "probono" : payMode === "insurance" ? (copayDisp === "waived" ? "waived" : null) : (selfPay === "paid" ? null : selfPay), notes: finalNotes, ...(forId ? { clinicianId: forId } : {}) }),
+        body: JSON.stringify({ clientFirst: first.trim(), clientLast: last.trim(), clientId: mode === "returning" ? pickedId : null, dob: mode === "new" && dob ? dob : null, diagnosis: mode === "new" ? dx.split(/[,\s]+/).map((s) => s.trim().toUpperCase()).filter(Boolean) : undefined, insurerId: insurerId || null, dateOfService: dos, cptCodes: expandedCodes, durationHours: duration, totalCost: chargedTotal, copayCollected: payMode === "insurance" ? copayCollected : (payMode === "upfront" && selfPay === "owing" ? Number(collectedNow) || 0 : 0), copayDue: payMode === "insurance" ? copayDue : 0, selfPayStatus: payMode === "probono" ? "probono" : payMode === "insurance" ? (copayDisp === "waived" ? "waived" : null) : (selfPay === "paid" ? null : selfPay), notes: finalNotes, ...(forId ? { clinicianId: forId } : {}), ...(prefill?.appointmentId ? { appointmentId: prefill.appointmentId } : {}) }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not save the session.");
@@ -218,12 +219,17 @@ export default function SessionForm({ insurers, cptCodes, clients = [], forClini
       // session back to the appointment — marks it seen + billed, so it drops
       // off the calendar's "to log" and feeds the payout + billing queue.
       if (prefill?.appointmentId) {
-        try {
-          await fetch("/api/scheduling/appointments", {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ action: "update", id: prefill.appointmentId, status: "seen", billingSessionId: data.id }),
-          });
-        } catch { /* session is saved; linking is best-effort */ }
+        // The server already refused a duplicate (this visit was logged before)
+        // or linked the appointment itself. Only fall back to a manual link when
+        // it didn't (e.g. a cross-clinician edge) so we never double-update.
+        if (!data.alreadyLogged && !data.linked) {
+          try {
+            await fetch("/api/scheduling/appointments", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "update", id: prefill.appointmentId, status: "seen", billingSessionId: data.id }),
+            });
+          } catch { /* session is saved; linking is best-effort */ }
+        }
         // "Save & next appointment": jump straight to the next unlogged visit
         // that day (computed server-side, in time order, already-logged ones
         // skipped). The changing fromAppt remounts this form with fresh prefill.
@@ -240,7 +246,7 @@ export default function SessionForm({ insurers, cptCodes, clients = [], forClini
         // A clinician logging a day's work does several in a row, so keep the
         // date and clear only what changes from one client to the next.
         setSaved(`✓ Logged ${codeSummary} for ${first.trim()} ${last.trim()} — ${money(chargedTotal)}${insurerId ? ` · ${insurer?.name}` : " · self-pay"}${dos ? ` · ${dos}` : ""}.`);
-        setPicked(""); setPickedId(null); setPickedReferralEnd(null); setFirst(""); setLast(""); setDob(""); setInsurerId(""); setPayMode("upfront");
+        setPicked(""); setPickedId(null); setPickedReferralEnd(null); setFirst(""); setLast(""); setDob(""); setDx(""); setInsurerId(""); setPayMode("upfront");
         setCodes([]); setUnitsByCode({}); resetCopay(); setNotes(""); setSearch(""); setSelfPay("paid"); setCollectedNow("");
         setMode(clients.length > 0 ? "returning" : "new");
         setBusy(false);
@@ -278,6 +284,13 @@ export default function SessionForm({ insurers, cptCodes, clients = [], forClini
   // The chosen client's referral has ended before this date of service — the
   // insurer won't pay for it.
   const pastReferral = !!pickedReferralEnd && !!dos && dos > pickedReferralEnd;
+
+  // First date of service for an insured client with no diagnosis on file: an
+  // insurance claim needs an ICD-10 diagnosis (CMS-1500 box 21). Prompt the
+  // clinician to add one, but never block them from logging the charge.
+  const firstDos = mode === "new" || (selectedClient ? selectedClient.visits === 0 : false);
+  const needsDiagnosis = mode === "new" || (selectedClient ? !selectedClient.hasDiagnosis : false);
+  const promptDiagnosis = payMode === "insurance" && !!insurerId && firstDos && needsDiagnosis && !!first.trim();
 
   const shownClients = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -317,6 +330,8 @@ export default function SessionForm({ insurers, cptCodes, clients = [], forClini
                 <>
                   <label className="ls-q" style={{ marginTop: 12 }}>Date of birth <span className="opt">for insurance claims</span></label>
                   <DobInput value={dob} onChange={setDob} />
+                  <label className="ls-q" style={{ marginTop: 12 }}>Diagnosis <span className="opt">ICD-10 code(s) for the insurance claim (box 21)</span></label>
+                  <input className="ls-in" value={dx} onChange={(e) => setDx(e.target.value)} placeholder="e.g. F41.1, F90.0" aria-label="Diagnosis ICD-10 codes" />
                 </>
               )}
             </div>
@@ -367,6 +382,8 @@ export default function SessionForm({ insurers, cptCodes, clients = [], forClini
                 </div>
                 <label className="ls-q" style={{ marginTop: 10 }}>Date of birth <span className="opt">used to match records &amp; for insurance claims</span></label>
                 <DobInput value={dob} onChange={setDob} />
+                <label className="ls-q" style={{ marginTop: 10 }}>Diagnosis <span className="opt">ICD-10 code(s) for the insurance claim (box 21)</span></label>
+                <input className="ls-in" value={dx} onChange={(e) => setDx(e.target.value)} placeholder="e.g. F41.1, F90.0" aria-label="Diagnosis ICD-10 codes" />
               </>
             )}
           </div>
@@ -422,6 +439,14 @@ export default function SessionForm({ insurers, cptCodes, clients = [], forClini
                 <option value="">Choose the insurer…</option>
                 {insurers.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
               </select>
+            )}
+            {promptDiagnosis && (
+              <p className="ls-refwarn" style={{ background: "#eef4ff", color: "#2a4a86" }}>
+                This looks like <b>{first} {last}</b>&apos;s first insured visit and no diagnosis is on file. An insurance claim needs an ICD-10 diagnosis (box 21). You can still log this now;{" "}
+                {pickedId
+                  ? <>add the diagnosis on their <a href={`/billing/clients/${pickedId}#diagnosis`} target="_blank" rel="noopener" style={{ textDecoration: "underline", color: "inherit" }}>client profile</a> (opens in a new tab).</>
+                  : <>add the diagnosis on their client profile once the record is created.</>}
+              </p>
             )}
           </div>
           <div className="ls-field">

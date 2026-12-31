@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
 // A separate manifest so this installs as its OWN home-screen app ("Schedule"),
 // opening straight to /m — distinct from the general TIFEC app.
 export const metadata: Metadata = {
-  title: "TIFEC Schedule",
+  title: "Demo Practice Schedule",
   manifest: "/schedule.webmanifest",
   appleWebApp: { capable: true, title: "Schedule", statusBarStyle: "default" },
 };

@@ -56,6 +56,8 @@ export interface Claim {
   commission: number;
   /** Date of service is after the client's referral end — insurer won't pay. */
   afterReferral?: boolean;
+  /** This client already has a COLLECTED claim on the same date — likely a duplicate. */
+  dupCollected?: boolean;
   /** On the Written off / down tab: the amount written off/down, and which. */
   off?: number;
   disposition?: "writeoff" | "writedown";
@@ -338,9 +340,9 @@ export default function BillingQueueClient({ data }: { data: QueueData }) {
                         ? <input type="date" className="bq-dateedit lead" value={c.billedDate ?? ""} max={data.today} disabled={busy} onChange={(e) => editBilled(c.id, c.billedDate, e.target.value)} onClick={(e) => e.currentTarget.showPicker?.()} title="Billed date — back-date to when the claim actually came in" />
                         : c.dos}</div>
                       <div><span className={`bq-age ${c.age >= 15 ? "warn" : ""}`}>{c.age} days</span></div>
-                      <div className={`who ${tab === "tobill" ? "bq-whonote" : ""}`}>
-                        <div className="whoinfo"><div className="cl"><ClientName id={c.clientId} name={c.clientName} />{c.afterReferral && <span className="bq-refflag" title="Date of service is after this client's referral ended — the insurer won't pay">⚠ after referral</span>}</div><div className="cn">{groupBy === "insurer" ? c.clinicianName : c.insurerName}</div></div>
-                        {tab === "tobill" && <div className="bq-notewrap"><NoteChip note={c.note ?? ""} onSave={(v) => saveNote(c.id, v)} /></div>}
+                      <div className={`who ${isOpen ? "bq-whonote" : ""}`}>
+                        <div className="whoinfo"><div className="cl"><ClientName id={c.clientId} name={c.clientName} />{c.afterReferral && <span className="bq-refflag" title="Date of service is after this client's referral ended — the insurer won't pay">⚠ after referral</span>}{c.dupCollected && <span className="bq-dupflag" title="This client already has a collected claim on this same date of service. Likely a duplicate — open the client to check and remove the stray one.">⚠ already collected on this date</span>}</div><div className="cn">{groupBy === "insurer" ? c.clinicianName : c.insurerName}</div></div>
+                        {isOpen && <div className="bq-notewrap"><NoteChip note={c.note ?? ""} onSave={(v) => saveNote(c.id, v)} /></div>}
                       </div>
                       <div className="amt">{money(c.amount)}</div>
                       {tab === "awaiting" && c.insurerId !== "self" && <div className="bq-rowacts"><button className="bq-undo" disabled={busy} onClick={() => unbill(c.id)} title="Move back to To bill">Un-bill</button><button className="bq-undo" disabled={busy} onClick={() => (adjustId === c.id ? setAdjustId(null) : openAdjust(c.id))} title="Settle with a contractual write-off or write-down">Write off/down</button></div>}

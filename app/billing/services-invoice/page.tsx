@@ -91,7 +91,7 @@ export default async function ServicesInvoice({ searchParams }: { searchParams: 
             <div className="inv-party">
               <div className="inv-label">Billed to</div>
               <div className="inv-pname">{practiceName}</div>
-              <div className="inv-psub">TIFEC</div>
+              <div className="inv-psub">Demo Practice</div>
             </div>
             <div className="inv-party">
               <div className="inv-label">Terms</div>

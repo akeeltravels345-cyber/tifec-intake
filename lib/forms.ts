@@ -426,13 +426,38 @@ export const COUPLES_INTAKE: FormSection[] = [
 // =============================================================================
 // Shared: Health Insurance Information and Consent
 // =============================================================================
-function INSURANCE_SECTION(): FormSection {
+/** Dropdown value a client picks when their insurer is not in the list. */
+export const OTHER_INSURER = "Other (not listed)";
+/** Dropdown value for a client who pays out of pocket (no insurer → self-pay). */
+export const SELF_PAY_INSURER = "Self-Pay";
+
+function INSURANCE_SECTION(insurerNames: string[] = []): FormSection {
   const usingInsurance: FieldCondition = { field: "use_insurance", equals: "Yes" };
   // Client is using insurance AND is not the policy holder → ask for the holder's details.
   const notPolicyHolder: FieldCondition[] = [
     { field: "use_insurance", equals: "Yes" },
     { field: "is_policy_holder", equals: "No" },
   ];
+  // When we know the practice's insurers, offer them as a dropdown (so the name
+  // always matches a real insurer). Otherwise fall back to a free-text box.
+  const insurerField: FormField =
+    insurerNames.length > 0
+      ? {
+          name: "insurance_company",
+          label: "Insurer (insurance company name)",
+          type: "select",
+          options: [...insurerNames, SELF_PAY_INSURER, OTHER_INSURER],
+          required: true,
+          showIf: usingInsurance,
+        }
+      : { name: "insurance_company", label: "Insurer (insurance company name)", type: "text", required: true, showIf: usingInsurance };
+  // Shown only when the client picks "Other" from the dropdown.
+  const otherInsurerField: FormField = {
+    name: "insurance_company_other",
+    label: "If other, type the name of your insurer",
+    type: "text",
+    showIf: [usingInsurance, { field: "insurance_company", equals: OTHER_INSURER }],
+  };
   return {
     id: "insurance",
     title: "Health Insurance Information and Consent",
@@ -463,8 +488,9 @@ function INSURANCE_SECTION(): FormSection {
       { name: "policy_holder_dob", label: "Policy holder's date of birth", type: "date", showIf: notPolicyHolder },
       { name: "insured_address", label: "Policy holder's mailing address", type: "textarea", showIf: notPolicyHolder },
       // Plan details - needed whether or not the client is the policy holder.
-      { name: "insurance_company", label: "Insurance company name", type: "text", showIf: usingInsurance },
-      { name: "insurance_policy_id", label: "Insurance policy ID number", type: "text", showIf: usingInsurance },
+      insurerField,
+      otherInsurerField,
+      { name: "insurance_policy_id", label: "Member ID (insurance policy / ID number)", type: "text", showIf: usingInsurance },
     ],
   };
 }
@@ -2094,12 +2120,16 @@ export function isFormTemplateKey(v: unknown): v is FormTemplateKey {
 // Assembly
 // =============================================================================
 /** Build the full ordered section list: body + clinician extras + (insurance) + (consent). */
-export function buildSections(template: FormTemplateKey, extraSections: FormSection[] = []): FormSection[] {
+export function buildSections(
+  template: FormTemplateKey,
+  extraSections: FormSection[] = [],
+  insurerNames: string[] = [],
+): FormSection[] {
   const tpl = FORM_TEMPLATES[template] ?? FORM_TEMPLATES.individual;
   return [
     ...tpl.body,
     ...extraSections,
-    ...(tpl.appendInsurance ? [INSURANCE_SECTION()] : []),
+    ...(tpl.appendInsurance ? [INSURANCE_SECTION(insurerNames)] : []),
     ...(tpl.appendConsent ? [INFORMED_CONSENT] : []),
   ];
 }

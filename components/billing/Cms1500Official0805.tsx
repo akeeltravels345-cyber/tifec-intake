@@ -22,6 +22,17 @@ const dxNum = (p?: string) => {
   const i = "ABCDEFGHIJKL".indexOf(p.toUpperCase());
   return i >= 0 ? String(i + 1) : p;
 };
+/** Phone exactly as the printed PDF formats it (see lib/cms1500Pdf.ts), so the
+ *  preview matches the print digit-for-digit. */
+const phone = (p?: string) => { const d = (p ?? "").replace(/\D/g, ""); return d.length >= 10 ? `${d.slice(0, 3)} ${d.slice(3)}` : (p ?? ""); };
+
+// NOTE: this preview is a WYSIWYG of the printed PDF (lib/cms1500Pdf.ts). Any box
+// the PDF leaves blank is left blank here too — patient/insured address (5/7),
+// insured policy/group no. (11), insurance plan name (11c) and the per-line
+// rendering provider ID (24J). The "NPI" qualifier (24I) stays: it's preprinted
+// on the PDF's blank-form image, so it must show here to match. The fuller
+// on-screen scan lives on the "Review sheet" tab (Cms1500Form). Keep the two in
+// lock-step: if the PDF starts drawing one of these, un-blank it here as well.
 
 export default function Cms1500Official0805({ f, provider, legalName = "The Institute for Essential Care Ltd" }: {
   f: ClaimForm;
@@ -86,9 +97,9 @@ export default function Cms1500Official0805({ f, provider, legalName = "The Inst
       {/* 5 patient address | 6 relationship / 8 PATIENT STATUS | 7 insured address */}
       <div className="cf-row cf-addrblock">
         <div className="cf-c f2 cf-addr">
-          <div className="cf-addrtop"><div className="n">5.</div>PATIENT&apos;S ADDRESS (No., Street)<div className="v">{f.patientAddr.street}</div></div>
-          <div className="cf-addrsub"><span className="cf-lbl">CITY<div className="v">{f.patientAddr.city}</div></span><span className="cf-lbl st">STATE<div className="v">{f.patientAddr.state}</div></span></div>
-          <div className="cf-addrsub"><span className="cf-lbl">ZIP CODE<div className="v">{f.patientAddr.zip}</div></span><span className="cf-lbl tel">TELEPHONE (Include Area Code)<div className="v">{f.phone}</div></span></div>
+          <div className="cf-addrtop"><div className="n">5.</div>PATIENT&apos;S ADDRESS (No., Street)<div className="v"></div></div>
+          <div className="cf-addrsub"><span className="cf-lbl">CITY<div className="v"></div></span><span className="cf-lbl st">STATE<div className="v"></div></span></div>
+          <div className="cf-addrsub"><span className="cf-lbl">ZIP CODE<div className="v"></div></span><span className="cf-lbl tel">TELEPHONE (Include Area Code)<div className="v">{phone(f.phone)}</div></span></div>
         </div>
         <div className="cf-c f1 cf-mid">
           <div className="cf-midtop"><div className="n">6.</div>PATIENT RELATIONSHIP TO INSURED
@@ -100,9 +111,9 @@ export default function Cms1500Official0805({ f, provider, legalName = "The Inst
           </div>
         </div>
         <div className="cf-c f1 cf-addr">
-          <div className="cf-addrtop"><div className="n">7.</div>INSURED&apos;S ADDRESS (No., Street)<div className="v">{f.insuredAddr.street}</div></div>
-          <div className="cf-addrsub"><span className="cf-lbl">CITY<div className="v">{f.insuredAddr.city}</div></span><span className="cf-lbl st">STATE<div className="v">{f.insuredAddr.state}</div></span></div>
-          <div className="cf-addrsub"><span className="cf-lbl">ZIP CODE<div className="v">{f.insuredAddr.zip}</div></span><span className="cf-lbl tel">TELEPHONE (Include Area Code)<div className="v"></div></span></div>
+          <div className="cf-addrtop"><div className="n">7.</div>INSURED&apos;S ADDRESS (No., Street)<div className="v"></div></div>
+          <div className="cf-addrsub"><span className="cf-lbl">CITY<div className="v"></div></span><span className="cf-lbl st">STATE<div className="v"></div></span></div>
+          <div className="cf-addrsub"><span className="cf-lbl">ZIP CODE<div className="v"></div></span><span className="cf-lbl tel">TELEPHONE (Include Area Code)<div className="v">{phone(f.phone)}</div></span></div>
         </div>
       </div>
 
@@ -123,10 +134,10 @@ export default function Cms1500Official0805({ f, provider, legalName = "The Inst
           <div className="cf-s"><div className="n">10d.</div>RESERVED FOR LOCAL USE<div className="v">{f.carrierCode ? `# ${f.carrierCode}` : ""}</div></div>
         </div>
         <div className="cf-c f1 cf-stack">
-          <div className="cf-s"><div className="n">11.</div>INSURED&apos;S POLICY GROUP OR FECA NUMBER<div className="v">{f.groupNo}</div></div>
+          <div className="cf-s"><div className="n">11.</div>INSURED&apos;S POLICY GROUP OR FECA NUMBER<div className="v"></div></div>
           <div className="cf-s cf-yn"><span>a. INSURED&apos;S DATE OF BIRTH</span><span className="yn"><span className="cf-dmy">{spaced(f.insuredDob)}</span> M <Box on={f.insuredSex === "M"} /> F <Box on={f.insuredSex === "F"} /></span></div>
           <div className="cf-s"><div className="n">b.</div>EMPLOYER&apos;S NAME OR SCHOOL NAME<div className="v"></div></div>
-          <div className="cf-s"><div className="n">c.</div>INSURANCE PLAN NAME OR PROGRAM NAME<div className="v">{f.planName}</div></div>
+          <div className="cf-s"><div className="n">c.</div>INSURANCE PLAN NAME OR PROGRAM NAME<div className="v"></div></div>
           <div className="cf-s cf-yn"><span>d. IS THERE ANOTHER HEALTH BENEFIT PLAN?</span><span className="yn">YES <Box /> NO <Box on /></span></div>
         </div>
       </div>
@@ -194,7 +205,7 @@ export default function Cms1500Official0805({ f, provider, legalName = "The Inst
             <span className="g">{l?.units ?? ""}</span>
             <span className="h"></span>
             <span className="i">{l ? "NPI" : ""}</span>
-            <span className="j">{l ? (l.renderingNpi || "") : ""}</span>
+            <span className="j"></span>
           </div>
         ))}
       </div>
@@ -242,4 +253,7 @@ export const OFFICIAL_0805_CSS = OFFICIAL_CSS + `
 .cf-dx4 { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 16px; margin-top: 4px; }
 .cf-dx4 .cf-dx { color: var(--fd); font-weight: 600; font-size: 9px; border-bottom: 1px solid #e7cdc8; }
 .cf-dx4 .cf-dx i { color: var(--fr); font-style: normal; font-weight: 800; margin-right: 3px; }
+/* box 24I: the preprinted "NPI" qualifier sits at the RIGHT edge of the ID QUAL
+   column on the printed form (abutting box 24J), so right-align it to match. */
+.cf-0805 .cf-svcrow .i { text-align: right; }
 `;
