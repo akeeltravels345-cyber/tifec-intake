@@ -1017,7 +1017,7 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
                               {matches.map((c) => (
                                 <button key={c.id} type="button"
                                   onMouseDown={(e) => { e.preventDefault(); addAttendee({ name: c.name, email: c.email, phone: c.phone }); setAttName(""); setAttEmail(""); setRosterFocus(false); }}
-                                  style={{ display: "block", width: "100%", textAlign: "left", padding: "8px 12px", border: 0, borderBottom: "1px solid var(--line,#eef2f2)", background: "transparent", color: "var(--ink,#15302f)", fontWeight: 400, cursor: "pointer", font: "inherit" }}>
+                                  style={{ display: "block", width: "100%", textAlign: "left", padding: "8px 12px", border: 0, borderBottom: "1px solid var(--line,#eef2f2)", background: "transparent", color: "var(--ink,#15302f)", cursor: "pointer", font: "inherit" }}>
                                   <span style={{ fontWeight: 600 }}>{c.name}</span>
                                   {c.email
                                     ? <span style={{ color: "var(--muted,#6b7e80)", fontSize: 12.5 }}>{"  "}{c.email}</span>
