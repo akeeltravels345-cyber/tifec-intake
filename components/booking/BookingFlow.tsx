@@ -7,7 +7,7 @@ import { isMinorPeersService } from "@/lib/peers";
 type Mode = "in_person" | "virtual" | "either";
 type QKind = "text" | "textarea" | "select" | "checkbox";
 interface BookingQuestion { id: string; label: string; kind: QKind; required: boolean; options: string[]; }
-interface Type { id: string; name: string; category: string; description: string; durationMin: number; price: number; mode: Mode; color: string; capacity: number; hasIntake: boolean; newClientIntakeOnly: boolean; questions: BookingQuestion[]; }
+interface Type { id: string; name: string; category: string; description: string; durationMin: number; price: number; mode: Mode; color: string; capacity: number; hasIntake: boolean; newClientIntakeOnly: boolean; questions: BookingQuestion[]; allowedClinicianIds?: string[]; }
 interface Clin { id: string; name: string; credentials: string; photo?: string; freeConsult?: boolean; }
 
 // The free introductory consultation is offered by the clinical leads only.
@@ -361,20 +361,34 @@ export default function BookingFlow({ practiceName, types, clinicians, insurers,
         {step === "clinician" && (
           <section className="bk-sec">
             <h2 className="bk-h2">Who would you like to see?</h2>
-            <div className="bk-cards">
-              <button className="bk-card" onClick={() => { setClin("any"); setStep("time"); }}>
-                <span className="bk-avatar any">✦</span>
-                <span className="bk-cardmain"><span className="bk-cardname">Any available</span><span className="bk-cardmeta">First open time with any clinician</span></span>
-                <span className="bk-chev">→</span>
-              </button>
-              {clinicians.filter((c) => !isFreeConsultName(type?.name) || c.freeConsult !== false).map((c) => (
-                <button key={c.id} className="bk-card" onClick={() => { setClin(c.id); setStep("time"); }}>
-                  <span className="bk-avatar">{c.photo ? <img className="bk-avatar-img" src={c.photo} alt="" /> : initials(c.name)}</span>
-                  <span className="bk-cardmain"><span className="bk-cardname">{c.name}</span><span className="bk-cardmeta">{c.credentials.split("·")[0].trim()}</span></span>
-                  <span className="bk-chev">→</span>
-                </button>
-              ))}
-            </div>
+            {(() => {
+              // Some services are offered by specific clinicians only (PEERS is
+              // Sofia; a group program is only its hosts), computed on the server.
+              // When a service is restricted, show just those clinicians and hide
+              // "Any available" so nobody is sent to a dead end.
+              const allowed = type && (type.allowedClinicianIds?.length ?? 0) > 0 ? type.allowedClinicianIds! : null;
+              const list = allowed
+                ? clinicians.filter((c) => allowed.includes(c.id))
+                : clinicians.filter((c) => !isFreeConsultName(type?.name) || c.freeConsult !== false);
+              return (
+                <div className="bk-cards">
+                  {!allowed && (
+                    <button className="bk-card" onClick={() => { setClin("any"); setStep("time"); }}>
+                      <span className="bk-avatar any">✦</span>
+                      <span className="bk-cardmain"><span className="bk-cardname">Any available</span><span className="bk-cardmeta">First open time with any clinician</span></span>
+                      <span className="bk-chev">→</span>
+                    </button>
+                  )}
+                  {list.map((c) => (
+                    <button key={c.id} className="bk-card" onClick={() => { setClin(c.id); setStep("time"); }}>
+                      <span className="bk-avatar">{c.photo ? <img className="bk-avatar-img" src={c.photo} alt="" /> : initials(c.name)}</span>
+                      <span className="bk-cardmain"><span className="bk-cardname">{c.name}</span><span className="bk-cardmeta">{c.credentials.split("·")[0].trim()}</span></span>
+                      <span className="bk-chev">→</span>
+                    </button>
+                  ))}
+                </div>
+              );
+            })()}
           </section>
         )}
 
