@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { durationChoices } from "@/lib/durationOptions";
-import { isMinorPeersService } from "@/lib/peers";
+import { isMinorPeersService, isPeersService } from "@/lib/peers";
 
 type Mode = "in_person" | "virtual" | "either";
 type QKind = "text" | "textarea" | "select" | "checkbox";
@@ -72,6 +72,9 @@ export default function BookingFlow({ practiceName, types, clinicians, insurers,
   // Minor PEERS groups: a parent/guardian registers a child. name/email/phone
   // above are the guardian; these are the child participant.
   const [child, setChild] = useState({ name: "", dob: "", relationship: "" });
+  // Non-PEERS 1:1 booking made for a child: the booker is the guardian and the
+  // child gets the Child Intake + parent/guardian-rated child DSM-5.
+  const [forChild, setForChild] = useState(false);
   const [answers, setAnswers] = useState<Record<string, string>>({}); // questionId -> value
   const [chosenMode, setChosenMode] = useState<"in_person" | "virtual">("in_person"); // for "either" services
   const [monthMode, setMonthMode] = useState(false); // "book several this month" (pick a time per session)
@@ -206,6 +209,12 @@ export default function BookingFlow({ practiceName, types, clinicians, insurers,
   // Month picks belong to one clinician + service; clear them if either changes,
   // or if the client switches to "any available" (month booking needs a specific clinician).
   useEffect(() => { setMonthMode(false); setPicks([]); }, [clin, type?.id]);
+  // The "for my child" choice belongs to one service; clear it when the service changes.
+  useEffect(() => { setForChild(false); }, [type?.id]);
+  // Services where a parent can book for a child (the Child Intake path): any 1:1,
+  // non-PEERS, non-couple service that isn't the free consult.
+  const canBeForChild = !!type && (type.capacity || 1) <= 1 && !isMinorPeersService(type.name) && !isPeersService(type.name)
+    && !/couples|marriage|pre-?marital/i.test(type.name) && !isFreeConsultName(type.name);
 
   const grouped = useMemo(() => {
     const g: { label: string; items: Slot[] }[] = [{ label: "Morning", items: [] }, { label: "Afternoon", items: [] }, { label: "Evening", items: [] }];
@@ -258,7 +267,7 @@ export default function BookingFlow({ practiceName, types, clinicians, insurers,
     const clinicianId = month ? picks[0].clinicianId : slot!.clinicianId;
     const res = await fetch("/api/book/create", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ preview, typeId: type.id, clinicianId, ...details, partnerName: partner.name, partnerEmail: partner.email, childName: child.name, childDob: child.dob, guardianRelationship: child.relationship, insurancePath: details.path, mode: chosenMode, firstVisit: firstVisit === "yes", returning: firstVisit === "no", answers,
+      body: JSON.stringify({ preview, typeId: type.id, clinicianId, ...details, partnerName: partner.name, partnerEmail: partner.email, childName: child.name, childDob: child.dob, guardianRelationship: child.relationship, forChild, insurancePath: details.path, mode: chosenMode, firstVisit: firstVisit === "yes", returning: firstVisit === "no", answers,
         heardFrom: firstVisit === "yes" ? heardFrom : "", referralChannel, durationMin: durMin || type.durationMin,
         ...(month ? { sessions: picks.map((p) => ({ date: p.date, minute: p.minute })) } : { date, minute: slot!.minute }) }),
     });
@@ -528,9 +537,30 @@ export default function BookingFlow({ practiceName, types, clinicians, insurers,
                 </>
               ) : (
                 <>
-                  <label className="bk-f"><span>Full name</span><input value={details.name} onChange={(e) => setDetails({ ...details, name: e.target.value })} autoFocus /></label>
-                  <label className="bk-f"><span>Email</span><input type="email" value={details.email} onChange={(e) => setDetails({ ...details, email: e.target.value })} placeholder="For your confirmation & reminders" /></label>
-                  <label className="bk-f"><span>Phone <em>(optional)</em></span><input value={details.phone} onChange={(e) => setDetails({ ...details, phone: e.target.value })} /></label>
+                  {canBeForChild && (
+                    <div className="bk-f"><span>Who is this appointment for?</span>
+                      <div className="bk-seg">
+                        <button type="button" className={!forChild ? "on" : ""} onClick={() => setForChild(false)}>Myself</button>
+                        <button type="button" className={forChild ? "on" : ""} onClick={() => setForChild(true)}>My child (under 18)</button>
+                      </div>
+                    </div>
+                  )}
+                  {forChild && canBeForChild ? (
+                    <>
+                      <label className="bk-f"><span>Child&apos;s full name</span><input value={child.name} onChange={(e) => setChild({ ...child, name: e.target.value })} placeholder="Who the appointment is for" /></label>
+                      <label className="bk-f"><span>Child&apos;s date of birth <em>(optional)</em></span><input type="date" value={child.dob} onChange={(e) => setChild({ ...child, dob: e.target.value })} /></label>
+                      <label className="bk-f"><span>Parent / guardian full name</span><input value={details.name} onChange={(e) => setDetails({ ...details, name: e.target.value })} /></label>
+                      <label className="bk-f"><span>Relationship to child <em>(optional)</em></span><input value={child.relationship} onChange={(e) => setChild({ ...child, relationship: e.target.value })} placeholder="e.g. Mother, Father, Guardian" /></label>
+                      <label className="bk-f"><span>Parent / guardian email</span><input type="email" value={details.email} onChange={(e) => setDetails({ ...details, email: e.target.value })} placeholder="Where we send confirmations & intake forms" /></label>
+                      <label className="bk-f"><span>Parent / guardian phone <em>(optional)</em></span><input value={details.phone} onChange={(e) => setDetails({ ...details, phone: e.target.value })} /></label>
+                    </>
+                  ) : (
+                    <>
+                      <label className="bk-f"><span>Full name</span><input value={details.name} onChange={(e) => setDetails({ ...details, name: e.target.value })} autoFocus /></label>
+                      <label className="bk-f"><span>Email</span><input type="email" value={details.email} onChange={(e) => setDetails({ ...details, email: e.target.value })} placeholder="For your confirmation & reminders" /></label>
+                      <label className="bk-f"><span>Phone <em>(optional)</em></span><input value={details.phone} onChange={(e) => setDetails({ ...details, phone: e.target.value })} /></label>
+                    </>
+                  )}
                 </>
               )}
               {/* Couple services: capture the partner so both are on file, linked, and each gets their own intake. */}
@@ -584,7 +614,7 @@ export default function BookingFlow({ practiceName, types, clinicians, insurers,
                   )}
                 </label>
               ))}
-              {!/free\s+online\s+consultation/i.test(type.name) && !isMinorPeersService(type.name) && (
+              {!/free\s+online\s+consultation/i.test(type.name) && !isMinorPeersService(type.name) && !forChild && (
                 <div className="bk-f"><span>Have you completed an intake form with us before? <em>(required)</em></span>
                   <div className="bk-seg">
                     <button type="button" className={firstVisit === "no" ? "on" : ""} onClick={() => setFirstVisit("no")}>Yes, I have</button>
@@ -619,20 +649,22 @@ export default function BookingFlow({ practiceName, types, clinicians, insurers,
             )}
             {isMinorPeersService(type.name) ? (
               <p className="bk-intake">We&apos;ll email the parent/guardian a PEERS intake and a short child wellbeing screening to complete before the first session. It helps the group leader prepare.</p>
+            ) : forChild ? (
+              <p className="bk-intake">We&apos;ll email the parent/guardian a Child Intake and a short child wellbeing screening to complete before the visit. It helps your clinician prepare.</p>
             ) : (!/free\s+online\s+consultation/i.test(type.name) && (firstVisit !== "no") && (
               <p className="bk-intake">We&apos;ll email you your intake form and a short wellbeing screening to complete before your visit. It helps your clinician prepare.</p>
             ))}
             {policy && <label className="bk-policy"><input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} /> <span><b>Cancellation policy.</b> {policy}</span></label>}
             {err && <p className="bk-err">{err}</p>}
             <button className="bk-cta" onClick={() => {
-              if (isMinorPeersService(type.name)) {
+              if (isMinorPeersService(type.name) || forChild) {
                 if (!child.name.trim()) { setErr("Please tell us the child's name."); return; }
                 if (!details.name.trim()) { setErr("Please enter the parent/guardian name."); return; }
                 if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(details.email)) { setErr("Please enter a valid parent/guardian email."); return; }
               } else if (!/free\s+online\s+consultation/i.test(type.name) && !firstVisit) { setErr("Please let us know whether you've completed an intake form with us before."); return; }
               if (policy && !agreed) { setErr("Please accept the cancellation policy."); return; }
               setErr(""); setStep("confirm");
-            }} disabled={(!!policy && !agreed) || (!isMinorPeersService(type.name) && !/free\s+online\s+consultation/i.test(type.name) && !firstVisit)}>Review booking</button>
+            }} disabled={(!!policy && !agreed) || (!isMinorPeersService(type.name) && !forChild && !/free\s+online\s+consultation/i.test(type.name) && !firstVisit)}>Review booking</button>
           </section>
         )}
 
@@ -647,7 +679,7 @@ export default function BookingFlow({ practiceName, types, clinicians, insurers,
                 ? <Row k="Sessions" v={`${picks.length} this month`} />
                 : <Row k="When" v={`${fmtDay(utcFromCay(date, slot!.minute))} · ${fmtTime(utcFromCay(date, slot!.minute))}`} />}
               <Row k="Length" v={`${durMin || type.durationMin} min · ${MODE_LABEL[type.mode]}`} />
-              {isMinorPeersService(type.name) ? (
+              {isMinorPeersService(type.name) || forChild ? (
                 <>
                   <Row k="Child" v={child.name} />
                   <Row k="Parent/guardian" v={`${details.name}${child.relationship ? " (" + child.relationship + ")" : ""}${details.email ? " · " + details.email : ""}`} />

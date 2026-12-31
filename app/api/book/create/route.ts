@@ -3,7 +3,7 @@ import { randomBytes } from "crypto";
 import { CLINICIANS, getClinician, isBookableClinician, offersFreeConsult, isFreeConsultName } from "@/lib/clinicians";
 import { listAppointmentTypes, availableSlots, createAppointment, utcFromCayMinutes, findGroupSession, joinGroupSession, hasEarlierAppointment, type Appointment, type QuestionAnswer } from "@/lib/scheduling";
 import { assessClientIntake, intakeLinkPath, formShortLabel, isCoupleService } from "@/lib/intakeRouting";
-import { isMinorPeersService } from "@/lib/peers";
+import { isMinorPeersService, isPeersService } from "@/lib/peers";
 import { caymanHoliday } from "@/lib/caymanHolidays";
 import { caymanWhen } from "@/lib/caymanTime";
 import { attachVideoAndCalendar, sendIntakeInvite, sendBookingConfirmation } from "@/lib/bookingCore";
@@ -132,6 +132,17 @@ export async function POST(req: Request) {
   // sessions keep their fixed length (handled on their own path below).
   const dur = resolveDuration(type, body.durationMin);
 
+  // A non-PEERS 1:1 booking made FOR A CHILD: the booker (name/email/phone) is the
+  // guardian, the named child is the client, and intake is the Child Intake + the
+  // parent/guardian-rated child DSM-5. Couples and PEERS have their own handling.
+  const forChild = body.forChild === true
+    && !isCoupleService(type.name)
+    && !isPeersService(type.name)
+    && (type.capacity || 1) <= 1;
+  if (forChild && !childName) {
+    return NextResponse.json({ error: "Please tell us the child's name." }, { status: 400 });
+  }
+
   // Don't auto-send intake to a returning client. We trust two signals, in order:
   //   1. The booking form's own question ("Have you completed an intake with us
   //      before?"): "Yes, I have" => body.returning. We honour that on its own —
@@ -256,12 +267,18 @@ export async function POST(req: Request) {
   // get the Couples Intake + DSM-5; other services get General + DSM-5; the free
   // consultation needs none. If the client tells us they're new, treat every
   // required form as outstanding even if a same-name match exists.
-  const assessment = await assessClientIntake(name, type.name, email);
-  const missingForms = firstVisit && assessment.requiredForms.length > 0 ? assessment.requiredForms : assessment.missingForms;
-  const needsIntake = assessment.requiredForms.length > 0 && missingForms.length > 0 && !suppressIntake;
+  // For a child booking the intake subject is the CHILD (assessed under their
+  // name, with the child routing); otherwise it's the booker themselves.
+  const subjectName = forChild ? childName : name;
+  const assessment = await assessClientIntake(subjectName, type.name, email, { isMinor: forChild });
+  // A new client (self-reported) gets every required form; a new child always gets
+  // whatever the child is still missing (the guardian being on file must not
+  // suppress the child's forms).
+  const missingForms = (firstVisit && !forChild && assessment.requiredForms.length > 0) ? assessment.requiredForms : assessment.missingForms;
+  const needsIntake = assessment.requiredForms.length > 0 && missingForms.length > 0 && (forChild || !suppressIntake);
   // An established client we're skipping intake for is "not_required" (nothing to
   // collect or remind about), not "received" (which would imply they filed it).
-  const intakeStatus = assessment.requiredForms.length === 0 || suppressIntake ? "not_required" : (needsIntake ? "pending" : "received");
+  const intakeStatus = assessment.requiredForms.length === 0 || (!forChild && suppressIntake) ? "not_required" : (needsIntake ? "pending" : "received");
   // One couple id, stored on the appointment, so the invite and any later
   // reminder share the same link and both partners' submissions group together.
   const coupleId = missingForms.includes("couples") ? randomBytes(6).toString("hex") : null;
@@ -275,7 +292,10 @@ export async function POST(req: Request) {
 
   // The client hub: find-or-create this person's client record and link the
   // appointment(s) to it, so a new booker gets a profile and an existing one links.
-  const clientId = await ensureBookingClient(clinicianId, name, email, phone);
+  // A child booking creates the CHILD with the booker recorded as their guardian.
+  const clientId = forChild
+    ? await ensureChildClient(clinicianId, childName, childDob, { name, relationship: guardianRelationship, email, phone })
+    : await ensureBookingClient(clinicianId, name, email, phone);
 
   // Couple service with a partner given: create the partner's client record too,
   // link the two profiles to each other, and record the partner on the appointment
@@ -290,12 +310,12 @@ export async function POST(req: Request) {
   }
 
   const apptFields = {
-    kind: "appointment" as const, clientId, clientName: name, clientEmail: email, clinicianId, typeId: type.id,
+    kind: "appointment" as const, clientId, clientName: forChild ? childName : name, clientEmail: email, clinicianId, typeId: type.id,
     mode, status: "booked" as const, source: "client" as const,
     insurancePath: path, insurerId: path === "insurance" ? clean(body.insurerId, 64) || null : null,
     policyNo: path === "insurance" ? clean(body.policyNo, 60) : "",
     intakeStatus, coupleId, answers,
-    notes: [phone ? `Phone: ${phone}` : "", clean(body.notes, 500)].filter(Boolean).join(" · "),
+    notes: [forChild ? `Guardian: ${name}${guardianRelationship ? ` (${guardianRelationship})` : ""}` : "", phone ? `Phone: ${phone}` : "", clean(body.notes, 500)].filter(Boolean).join(" · "),
   };
 
   const vidCtx = { clientName: name, email, phone, serviceName: type.name, durationMin: dur };
@@ -321,7 +341,9 @@ export async function POST(req: Request) {
   // Auto-email the outstanding intake link(s) once (per client, not per session).
   if (needsIntake) {
     const forms = missingForms.map((form) => ({ form, url: `${origin}${intakeLinkPath(clinicianId, form, coupleId || undefined)}` }));
-    await sendIntakeInvite({ to: email, clientName: name, clinicianName, clinicianEmail: getClinician(clinicianId)?.email, serviceName: type.name, whenText: caymanWhen(appt.startAt), forms, clientId });
+    // For a child the invite goes to the guardian (name/email), addressed to them,
+    // and the service line names the child so it's clear who the forms are for.
+    await sendIntakeInvite({ to: email, clientName: name, clinicianName, clinicianEmail: getClinician(clinicianId)?.email, serviceName: forChild ? `${type.name} (for ${childName})` : type.name, whenText: caymanWhen(appt.startAt), forms, clientId });
     // Couple service: send the partner their OWN adult DSM-5 now (grouped by the
     // same couple id), instead of waiting for the booker to file the joint intake.
     if (partnerValid) {
@@ -347,7 +369,7 @@ export async function POST(req: Request) {
   const extra = booked.length > 1 ? ` (+${booked.length - 1} more)` : "";
   await notifyClinician(clinicianId, {
     type: "booking", title: "New booking",
-    body: `${name} · ${type.name}${extra}\n${caymanWhen(appt.startAt)}`,
+    body: `${forChild ? `${childName} (guardian: ${name})` : name} · ${type.name}${extra}\n${caymanWhen(appt.startAt)}`,
     apptId: appt.id,
   }).catch(() => { /* non-fatal */ });
 
