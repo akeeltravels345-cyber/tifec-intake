@@ -71,10 +71,10 @@ const BADGE_ICONS: Record<string, React.ReactNode> = {
 };
 function ApptBadges({ a }: { a: Appointment }) {
   const items: { key: string; title: string; color: string }[] = [];
-  if (a.intakeStatus === "pending") items.push({ key: "intake", title: "Intake missing", color: "#b45309" });
-  if (a.billingSessionId) items.push({ key: "logged", title: "Logged", color: "#475569" });
-  if (a.billed) items.push({ key: "billed", title: "Billed", color: "#2563eb" });
-  if (a.collected) items.push({ key: "collected", title: "Collected", color: "#15803d" });
+  if (a.intakeStatus === "pending") items.push({ key: "intake", title: "Intake missing — forms not completed", color: "#b45309" });
+  if (a.billingSessionId) items.push({ key: "logged", title: "Logged — session recorded for billing", color: "#475569" });
+  if (a.billed) items.push({ key: "billed", title: "Billed — claim submitted to the payer", color: "#2563eb" });
+  if (a.collected) items.push({ key: "collected", title: "Collected — payment received", color: "#15803d" });
   if (!items.length) return null;
   return (
     <div style={{ position: "absolute", top: 3, right: 4, display: "flex", gap: 2, zIndex: 2 }}>
