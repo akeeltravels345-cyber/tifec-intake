@@ -68,7 +68,7 @@ function ToolIcon({ name }: { name: string }) {
 // styles so the feature is fully self-contained (no shared CSS dependency).
 const BADGE_ICONS: Record<string, React.ReactNode> = {
   intake: <><path d="M12 9v4" /><path d="M12 17h.01" /><path d="M10.3 3.9L2 18a2 2 0 0 0 1.7 3h16.6A2 2 0 0 0 22 18L13.7 3.9a2 2 0 0 0-3.4 0z" /></>, // warning triangle
-  logged: <><rect x="4" y="4" width="16" height="16" rx="2" /><path d="M8.5 12.5l2.5 2.5 4.5-5" /></>,          // logged / seen (box-check)
+  logged: <polyline points="20 6 9 17 4 12" />,                                                              // logged / seen (plain tick)
   billed: <><line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" /></>,            // billed / submitted (paper plane)
   collected: <><line x1="12" y1="1.5" x2="12" y2="22.5" /><path d="M17 5.5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" /></>, // collected (dollar)
 };
@@ -78,9 +78,12 @@ function ApptBadges({ a }: { a: Appointment }) {
   const [tip, setTip] = useState<{ text: string; x: number; y: number } | null>(null);
   const items: { key: string; title: string; color: string }[] = [];
   if (a.intakeMissing) items.push({ key: "intake", title: "Intake missing — forms not completed", color: "#b45309" });
-  if (a.billingSessionId) items.push({ key: "logged", title: "Logged — session recorded for billing", color: "#475569" });
-  if (a.billed) items.push({ key: "billed", title: "Billed — claim submitted to the payer", color: "#2563eb" });
+  // Billing is progressive (logged -> billed -> collected): show ONLY the furthest
+  // stage reached so the card stays uncluttered. Collected supersedes billed, which
+  // supersedes logged — a later stage already implies the earlier ones are done.
   if (a.collected) items.push({ key: "collected", title: "Collected — payment received", color: "#15803d" });
+  else if (a.billed) items.push({ key: "billed", title: "Billed — claim submitted to the payer", color: "#2563eb" });
+  else if (a.billingSessionId) items.push({ key: "logged", title: "Logged — session recorded for billing", color: "#475569" });
   if (!items.length) return null;
   const show = (e: ReactMouseEvent<HTMLSpanElement>, text: string) => {
     const r = e.currentTarget.getBoundingClientRect();
