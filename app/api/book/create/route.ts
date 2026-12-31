@@ -3,6 +3,7 @@ import { randomBytes } from "crypto";
 import { CLINICIANS, getClinician, isBookableClinician, offersFreeConsult, isFreeConsultName } from "@/lib/clinicians";
 import { listAppointmentTypes, availableSlots, createAppointment, utcFromCayMinutes, findGroupSession, joinGroupSession, hasEarlierAppointment, type Appointment, type QuestionAnswer } from "@/lib/scheduling";
 import { assessClientIntake, intakeLinkPath, formShortLabel, isCoupleService } from "@/lib/intakeRouting";
+import { isMinorPeersService } from "@/lib/peers";
 import { caymanHoliday } from "@/lib/caymanHolidays";
 import { caymanWhen } from "@/lib/caymanTime";
 import { attachVideoAndCalendar, sendIntakeInvite, sendBookingConfirmation } from "@/lib/bookingCore";
@@ -31,6 +32,43 @@ async function ensureBookingClient(clinicianId: string, name: string, email: str
   }
 }
 
+/** Like ensureBookingClient, but the client is a CHILD and the booker is their
+ *  parent/guardian: the child lands in the hub with the guardian recorded as
+ *  the responsible/billing party, so invoices and receipts default to the
+ *  guardian (see ClientProfile.guardian). The guardian's email/phone are the
+ *  contact for the child's record. */
+async function ensureChildClient(
+  clinicianId: string,
+  childName: string,
+  childDob: string,
+  guardian: { name: string; relationship?: string; email: string; phone?: string },
+): Promise<string | null> {
+  try {
+    const parts = childName.trim().replace(/\s+/g, " ").split(" ");
+    const first = parts[0] ?? "";
+    const last = parts.length > 1 ? parts.slice(1).join(" ") : "";
+    if (!first && !last) return null;
+    const { ids } = await addClients(clinicianId, [{
+      first, last, insurerId: null,
+      profile: {
+        dob: childDob || undefined,
+        email: guardian.email || undefined,   // reach the child through the guardian
+        phone: guardian.phone || undefined,
+        guardian: {
+          name: guardian.name || undefined,
+          relationship: guardian.relationship || undefined,
+          email: guardian.email || undefined,
+          phone: guardian.phone || undefined,
+        },
+      },
+    }]);
+    return ids[0] ?? null;
+  } catch (err) {
+    console.error("booking -> child client sync failed:", err);
+    return null;
+  }
+}
+
 const PREVIEW = "peek";
 const canBook = (id: string) => { const c = CLINICIANS.find((x) => x.id === id); return !!c && isBookableClinician(c); };
 const clean = (v: unknown, cap = 200) => String(v ?? "").trim().slice(0, cap);
@@ -52,6 +90,12 @@ export async function POST(req: Request) {
   // file and linked from the start, and the partner gets their own DSM-5 now.
   const partnerName = clean(body.partnerName, 120);
   const partnerEmail = clean(body.partnerEmail, 160);
+  // Minor PEERS groups: a parent/guardian registers a child. name/email/phone
+  // above are the GUARDIAN (the booker + billing contact); the child is the
+  // participant captured here.
+  const childName = clean(body.childName, 120);
+  const childDob = clean(body.childDob, 10);
+  const guardianRelationship = clean(body.guardianRelationship, 40);
 
   // "Book several this month": a list of chosen open times, each booked only if
   // it's still free. Capped so the public page can't create an unbounded batch.
@@ -112,28 +156,48 @@ export async function POST(req: Request) {
   // session rather than booking the whole slot. They join the roster; a full or
   // vanished session is refused so nobody over-fills it.
   if (!isMonth && (type.capacity || 1) > 1) {
+    // Minor PEERS group: a parent/guardian (name/email/phone) registers a child
+    // (participant). The child becomes the seat + client; the guardian is the
+    // billing/contact party and the one who completes the intake forms.
+    const isMinor = isMinorPeersService(type.name);
+    if (isMinor && !childName) {
+      return NextResponse.json({ error: "Please tell us the child's name." }, { status: 400 });
+    }
+    const participantName = isMinor ? childName : name;
+
     const startAt = utcFromCayMinutes(date, minute);
     const session = await findGroupSession(clinicianId, type.id, startAt);
     if (!session || session.attendees.length >= session.capacity) {
       return NextResponse.json({ error: "Sorry, that session is full or no longer available. Please pick another." }, { status: 409 });
     }
-    const joined = await joinGroupSession(session.id, { name, email, phone });
+    // The roster shows the participant (child); the guardian's email/phone are
+    // the contact we reach them on.
+    const joined = await joinGroupSession(session.id, { name: participantName, email, phone });
     if (!joined.ok) {
-      if (joined.reason === "duplicate") return NextResponse.json({ error: "You're already booked into this session." }, { status: 409 });
+      if (joined.reason === "duplicate") return NextResponse.json({ error: isMinor ? "That child is already booked into this session." : "You're already booked into this session." }, { status: 409 });
       return NextResponse.json({ error: "Sorry, that session just filled. Please pick another." }, { status: 409 });
     }
-    // A group attendee is still a client — give them the hub record too.
-    const seatClientId = await ensureBookingClient(clinicianId, name, email, phone);
+    // A group attendee is still a client — give them the hub record too. For a
+    // minor, create the CHILD with the guardian recorded as the payer/contact.
+    const seatClientId = isMinor
+      ? await ensureChildClient(clinicianId, childName, childDob, { name, relationship: guardianRelationship, email, phone })
+      : await ensureBookingClient(clinicianId, name, email, phone);
     const origin = (process.env.APP_URL || new URL(req.url).origin).replace(/\/$/, "");
     const clinicianName = getClinician(clinicianId)?.name || "your clinician";
 
-    const assessment = await assessClientIntake(name, type.name, email);
-    const missingForms = firstVisit && assessment.requiredForms.length > 0 ? assessment.requiredForms : assessment.missingForms;
-    const needsIntake = assessment.requiredForms.length > 0 && missingForms.length > 0 && !suppressIntake;
+    // Intake is assessed on the PARTICIPANT (the child), so the child's PEERS
+    // intake + age-appropriate DSM-5 are matched/sent — not the guardian's. For
+    // a minor we always send whatever the child is still missing (the guardian
+    // being an existing client must not suppress the child's forms); the email
+    // itself goes to the guardian, addressed to them.
+    const assessment = await assessClientIntake(participantName, type.name, email);
+    const forceAll = firstVisit && !isMinor && assessment.requiredForms.length > 0;
+    const missingForms = forceAll ? assessment.requiredForms : assessment.missingForms;
+    const needsIntake = assessment.requiredForms.length > 0 && missingForms.length > 0 && (isMinor || !suppressIntake);
     const coupleId = missingForms.includes("couples") ? randomBytes(6).toString("hex") : null;
     if (needsIntake) {
       const forms = missingForms.map((form) => ({ form, url: `${origin}${intakeLinkPath(clinicianId, form, coupleId || undefined)}` }));
-      await sendIntakeInvite({ to: email, clientName: name, clinicianName, clinicianEmail: getClinician(clinicianId)?.email, serviceName: type.name, whenText: caymanWhen(session.startAt), forms, clientId: seatClientId });
+      await sendIntakeInvite({ to: email, clientName: name, clinicianName, clinicianEmail: getClinician(clinicianId)?.email, serviceName: isMinor ? `${type.name} (for ${childName})` : type.name, whenText: caymanWhen(session.startAt), forms, clientId: seatClientId });
     }
     await sendBookingConfirmation({
       id: session.id, startAt: session.startAt, endAt: session.endAt,
@@ -142,10 +206,16 @@ export async function POST(req: Request) {
       manageUrl: "", // a group attendee must not get the session's cancel link
       portalUrl: `${origin}/portal/${portalToken(email)}`,
       intakeForms: needsIntake ? missingForms.map((f) => formShortLabel(f)) : [],
-      extraNotes: ["To change or cancel your seat, just reply to this email and we'll help."],
+      extraNotes: [
+        ...(isMinor ? [`This booking is for ${childName}.`] : []),
+        "To change or cancel your seat, just reply to this email and we'll help.",
+      ],
     });
     // Notify the clinician: inbox entry + push to their devices.
-    await notifyClinician(clinicianId, { type: "booking", title: "New booking", body: `${name} · ${type.name}\n${caymanWhen(session.startAt)}`, apptId: session.id }).catch(() => {});
+    const notifyBody = isMinor
+      ? `${childName} (guardian: ${name}) · ${type.name}\n${caymanWhen(session.startAt)}`
+      : `${name} · ${type.name}\n${caymanWhen(session.startAt)}`;
+    await notifyClinician(clinicianId, { type: "booking", title: "New booking", body: notifyBody, apptId: session.id }).catch(() => {});
     return NextResponse.json({
       ok: true,
       appointment: { id: session.id, startAt: session.startAt, endAt: session.endAt },

@@ -919,7 +919,11 @@ export async function joinGroupSession(apptId: string, attendee: { name: string;
   if (!a || a.kind !== "appointment" || a.capacity <= 1 || a.status === "cancelled") return { ok: false, reason: "not_found" };
   if (a.attendees.length >= a.capacity) return { ok: false, reason: "full" };
   const email = attendee.email.trim().toLowerCase();
-  if (email && a.attendees.some((x) => x.email.trim().toLowerCase() === email)) return { ok: false, reason: "duplicate" };
+  // Dedup on name + email, not email alone: a parent registering two children
+  // (e.g. siblings) shares one contact email but each child is a distinct seat.
+  // The same person booked twice (same name + email) is still refused.
+  const nameKey = attendee.name.trim().toLowerCase().replace(/\s+/g, " ");
+  if (email && a.attendees.some((x) => x.email.trim().toLowerCase() === email && x.name.trim().toLowerCase().replace(/\s+/g, " ") === nameKey)) return { ok: false, reason: "duplicate" };
   const next = [...a.attendees, { name: attendee.name.trim(), email: attendee.email.trim(), phone: (attendee.phone || "").trim() }];
   const appt = await updateAppointment(apptId, { attendees: next } as never);
   return appt ? { ok: true, appt } : { ok: false, reason: "not_found" };
