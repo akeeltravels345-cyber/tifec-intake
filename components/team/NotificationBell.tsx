@@ -146,7 +146,17 @@ export default function NotificationBell({ initialUnread, unreadMessages = 0 }: 
   return (
     <>
       {banner && (
-        <div className={`tm-banner ${banner.kind}`} role="status">
+        <div
+          className={`tm-banner ${banner.kind}`}
+          role="status"
+          // A direct message and a notice-board post are different things, so
+          // they shouldn't look alike. Messages keep the brand indigo-teal
+          // (set in CSS); notices get a warm amber so an announcement reads at
+          // a glance as "the whole team", not "someone messaged you".
+          style={banner.kind === "notice"
+            ? { background: "linear-gradient(135deg, #bb7d1e, #8a5212)", boxShadow: "0 14px 36px rgba(138,82,18,.34)" }
+            : undefined}
+        >
           <span className="ic" aria-hidden="true">{banner.kind === "message" ? "💬" : "📣"}</span>
           <span className="tx">
             {banner.kind === "message"

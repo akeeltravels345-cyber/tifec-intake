@@ -170,11 +170,12 @@ export default async function Dashboard() {
     );
   };
 
-  const group = (title: string, desc: string, keys: string[], first = false, extra: ReactNode = null) =>
-    keys.length === 0 && !extra ? null : (
+  const group = (title: string, desc: string, keys: string[], first = false, extra: ReactNode = null, lead: ReactNode = null) =>
+    keys.length === 0 && !extra && !lead ? null : (
       <section style={{ maxWidth: 900, marginTop: first ? 0 : 30 }}>
         <h2 className="section-title" style={{ marginBottom: 2 }}>{title}</h2>
         <p className="section-desc" style={{ marginTop: 0, marginBottom: 12 }}>{desc}</p>
+        {lead}
         <div className="form-cards">
           {keys.map(formCard)}
           {extra}
@@ -200,8 +201,14 @@ export default async function Dashboard() {
 
   const formsSlot = (
     <>
-      <FormsEmailPanel forms={me.forms.map((k) => ({ key: k, label: templateLabel(k as never) }))} />
-      {group("Intake forms", "A client's first paperwork - Informed Consent is included automatically.", intakeForms, true)}
+      {group(
+        "Intake forms",
+        "A client's first paperwork - Informed Consent is included automatically.",
+        intakeForms,
+        true,
+        null,
+        <FormsEmailPanel forms={me.forms.map((k) => ({ key: k, label: templateLabel(k as never) }))} />
+      )}
       {group(
         "Screening measures (Level 1)",
         "Brief DSM-5-TR cross-cutting symptom screens that flag which areas to look at next.",

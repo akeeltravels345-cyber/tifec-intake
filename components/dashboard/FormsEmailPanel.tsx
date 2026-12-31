@@ -107,7 +107,7 @@ export default function FormsEmailPanel({ forms }: { forms: FormOpt[] }) {
   }
 
   return (
-    <section style={{ maxWidth: 900, marginTop: 0, marginBottom: 24 }}>
+    <div style={{ marginBottom: 16 }}>
       {/* Same card language as the form cards below: just one that expands. */}
       <div className="form-card">
         <button
@@ -134,13 +134,13 @@ export default function FormsEmailPanel({ forms }: { forms: FormOpt[] }) {
           {/* 1. Who the forms are for. */}
           <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "flex-start", marginBottom: 16 }}>
             <div style={{ flex: "1 1 220px", position: "relative" }}>
-              <label style={{ display: "block", fontSize: 12, color: "#55636a", marginBottom: 4 }}>Client name <span style={{ color: "#9aa4a9" }}>(start typing to find a client)</span></label>
+              <label style={{ display: "block", fontSize: 12, color: "#55636a", marginBottom: 4, whiteSpace: "nowrap" }}>Client name</label>
               <input
                 value={name}
                 onChange={(e) => { setName(e.target.value); setClientId(null); setMsg(null); }}
                 onFocus={() => setNameFocus(true)}
                 onBlur={() => setTimeout(() => setNameFocus(false), 150)}
-                placeholder="Client name" autoComplete="off" style={inputStyle}
+                placeholder="Start typing a client's name…" autoComplete="off" style={inputStyle}
               />
               {nameMatches.length > 0 && (
                 <div style={{ position: "absolute", top: "100%", left: 0, right: 0, zIndex: 60, background: "#fff", border: "1px solid #d7e3e4", borderRadius: 8, boxShadow: "0 6px 20px rgba(0,0,0,.14)", marginTop: 4, maxHeight: 240, overflowY: "auto" }}>
@@ -158,7 +158,7 @@ export default function FormsEmailPanel({ forms }: { forms: FormOpt[] }) {
               )}
             </div>
             <div style={{ flex: "1 1 220px" }}>
-              <label style={{ display: "block", fontSize: 12, color: "#55636a", marginBottom: 4 }}>
+              <label style={{ display: "block", fontSize: 12, color: "#55636a", marginBottom: 4, whiteSpace: "nowrap" }}>
                 Client email{clientId ? <span style={{ color: "#2a8488", fontWeight: 700 }}> · linked</span> : null}
               </label>
               <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@example.com" style={inputStyle} />
@@ -224,7 +224,7 @@ export default function FormsEmailPanel({ forms }: { forms: FormOpt[] }) {
         </div>
       )}
       </div>
-    </section>
+    </div>
   );
 }
 
