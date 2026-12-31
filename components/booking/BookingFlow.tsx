@@ -65,10 +65,13 @@ export default function BookingFlow({ practiceName, types, clinicians, insurers,
   const [slots, setSlots] = useState<Slot[]>([]);
   const [closed, setClosed] = useState<string>(""); // Cayman public-holiday name, if the day is closed
   const [loading, setLoading] = useState(false);
-  const [details, setDetails] = useState({ name: "", email: "", phone: "", path: "self_pay" as "self_pay" | "insurance", insurerId: "", policyNo: "", notes: "" });
+  const [details, setDetails] = useState({ name: "", email: "", phone: "", dob: "", path: "self_pay" as "self_pay" | "insurance", insurerId: "", policyNo: "", notes: "" });
   // Couple services: the partner's details, captured alongside the booker so both
   // are on file and linked, and the partner gets their own screening.
-  const [partner, setPartner] = useState({ name: "", email: "" });
+  const [partner, setPartner] = useState({ name: "", email: "", phone: "", dob: "" });
+  // Couple insurance: one shared policy (holder = p1 booker / p2 partner) or each
+  // partner on their own (partner's insurer + member no. captured separately).
+  const [coupleIns, setCoupleIns] = useState({ arrangement: "shared" as "shared" | "separate", holder: "p1" as "p1" | "p2", p2InsurerId: "", p2PolicyNo: "" });
   // Minor PEERS groups: a parent/guardian registers a child. name/email/phone
   // above are the guardian; these are the child participant.
   const [child, setChild] = useState({ name: "", dob: "", relationship: "" });
@@ -76,6 +79,7 @@ export default function BookingFlow({ practiceName, types, clinicians, insurers,
   // child gets the Child Intake + parent/guardian-rated child DSM-5.
   const [forChild, setForChild] = useState(false);
   const [answers, setAnswers] = useState<Record<string, string>>({}); // questionId -> value
+  const [descOpen, setDescOpen] = useState<Record<string, boolean>>({}); // service key -> description expanded
   const [chosenMode, setChosenMode] = useState<"in_person" | "virtual">("in_person"); // for "either" services
   const [monthMode, setMonthMode] = useState(false); // "book several this month" (pick a time per session)
   const [picks, setPicks] = useState<{ date: string; minute: number; clinicianId: string }[]>([]); // chosen sessions
@@ -148,7 +152,7 @@ export default function BookingFlow({ practiceName, types, clinicians, insurers,
   }, []);
   function forgetMe() {
     try { localStorage.removeItem(REMEMBER_KEY); } catch { /* ignore */ }
-    setDetails({ name: "", email: "", phone: "", path: "self_pay", insurerId: "", policyNo: "", notes: "" });
+    setDetails({ name: "", email: "", phone: "", dob: "", path: "self_pay", insurerId: "", policyNo: "", notes: "" });
     setRemembered(false);
   }
 
@@ -267,7 +271,7 @@ export default function BookingFlow({ practiceName, types, clinicians, insurers,
     const clinicianId = month ? picks[0].clinicianId : slot!.clinicianId;
     const res = await fetch("/api/book/create", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ preview, typeId: type.id, clinicianId, ...details, partnerName: partner.name, partnerEmail: partner.email, childName: child.name, childDob: child.dob, guardianRelationship: child.relationship, forChild, insurancePath: details.path, mode: chosenMode, firstVisit: firstVisit === "yes", returning: firstVisit === "no", answers,
+      body: JSON.stringify({ preview, typeId: type.id, clinicianId, ...details, partnerName: partner.name, partnerEmail: partner.email, partnerPhone: partner.phone, partnerDob: partner.dob, bookerDob: details.dob, coupleInsArrangement: coupleIns.arrangement, coupleInsHolder: coupleIns.holder, partnerInsurerId: coupleIns.p2InsurerId, partnerPolicyNo: coupleIns.p2PolicyNo, childName: child.name, childDob: child.dob, guardianRelationship: child.relationship, forChild, insurancePath: details.path, mode: chosenMode, firstVisit: firstVisit === "yes", returning: firstVisit === "no", answers,
         heardFrom: firstVisit === "yes" ? heardFrom : "", referralChannel, durationMin: durMin || type.durationMin,
         ...(month ? { sessions: picks.map((p) => ({ date: p.date, minute: p.minute })) } : { date, minute: slot!.minute }) }),
     });
@@ -353,7 +357,22 @@ export default function BookingFlow({ practiceName, types, clinicians, insurers,
                         <span className="bk-accent" style={{ background: def.color }} />
                         <span className="bk-cardmain">
                           <span className="bk-cardname">{s.baseName}</span>
-                          {def.description && <span className="bk-carddesc">{def.description}</span>}
+                          {def.description && (() => {
+                            const open = !!descOpen[s.key];
+                            const longDesc = def.description.length > 140; // ~3+ lines
+                            const toggle = (e: { stopPropagation(): void; preventDefault(): void }) => { e.stopPropagation(); e.preventDefault(); setDescOpen((d) => ({ ...d, [s.key]: !open })); };
+                            return (
+                              <>
+                                <span className="bk-carddesc" style={longDesc && !open ? { display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden" } : undefined}>{def.description}</span>
+                                {longDesc && (
+                                  <span role="button" tabIndex={0} onClick={toggle} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") toggle(e); }}
+                                    style={{ marginTop: 2, fontSize: "0.82em", fontWeight: 600, color: accent || "#2f8e93", cursor: "pointer", alignSelf: "flex-start" }}>
+                                    {open ? "Show less" : "Show more"}
+                                  </span>
+                                )}
+                              </>
+                            );
+                          })()}
                           <span className="bk-cardmeta">{durationChoices(def).join(" or ")} min · {modeText}{def.price > 0 ? ` · ${money(def.price)}` : ""}</span>
                         </span>
                         <span className="bk-chev">→</span>
@@ -563,15 +582,21 @@ export default function BookingFlow({ practiceName, types, clinicians, insurers,
                   )}
                 </>
               )}
-              {/* Couple services: capture the partner so both are on file, linked, and each gets their own intake. */}
+              {/* Couple services: capture BOTH partners in full (name, email, phone,
+                  DOB) so both are on file, linked, and each gets their own intake. */}
               {/couples|marriage|pre-?marital/i.test(type.name) && (
                 <>
-                  <label className="bk-f"><span>Partner&apos;s full name <em>(optional)</em></span><input value={partner.name} onChange={(e) => setPartner({ ...partner, name: e.target.value })} placeholder="So we set up both profiles" /></label>
-                  <label className="bk-f"><span>Partner&apos;s email <em>(optional)</em></span><input type="email" value={partner.email} onChange={(e) => setPartner({ ...partner, email: e.target.value })} placeholder="We&apos;ll send them their own intake" /></label>
+                  <label className="bk-f"><span>Your date of birth <em>(optional)</em></span><input type="date" value={details.dob} onChange={(e) => setDetails({ ...details, dob: e.target.value })} /></label>
+                  <label className="bk-f"><span>Partner&apos;s full name</span><input value={partner.name} onChange={(e) => setPartner({ ...partner, name: e.target.value })} placeholder="So we set up both profiles" /></label>
+                  <label className="bk-f"><span>Partner&apos;s email</span><input type="email" value={partner.email} onChange={(e) => setPartner({ ...partner, email: e.target.value })} placeholder="We&apos;ll send them their own intake" /></label>
+                  <label className="bk-f"><span>Partner&apos;s phone <em>(optional)</em></span><input value={partner.phone} onChange={(e) => setPartner({ ...partner, phone: e.target.value })} /></label>
+                  <label className="bk-f"><span>Partner&apos;s date of birth <em>(optional)</em></span><input type="date" value={partner.dob} onChange={(e) => setPartner({ ...partner, dob: e.target.value })} /></label>
                 </>
               )}
-              {/* A free consultation collects no payment, so don't ask. */}
-              {type.price > 0 && (
+              {/* A free consultation collects no payment, so don't ask. Couples are
+                  always asked (even when no price is set) so we know who holds the
+                  insurance for billing. */}
+              {(type.price > 0 || /couples|marriage|pre-?marital/i.test(type.name)) && (
                 <>
                   <div className="bk-f"><span>How will you pay?</span>
                     <div className="bk-seg">
@@ -579,7 +604,47 @@ export default function BookingFlow({ practiceName, types, clinicians, insurers,
                       <button className={details.path === "insurance" ? "on" : ""} onClick={() => setDetails({ ...details, path: "insurance" })}>Insurance</button>
                     </div>
                   </div>
-                  {details.path === "insurance" && (
+                  {details.path === "insurance" && (/couples|marriage|pre-?marital/i.test(type.name) ? (
+                    <>
+                      <div className="bk-f"><span>Insurance arrangement</span>
+                        <div className="bk-seg">
+                          <button type="button" className={coupleIns.arrangement === "shared" ? "on" : ""} onClick={() => setCoupleIns({ ...coupleIns, arrangement: "shared" })}>One shared policy</button>
+                          <button type="button" className={coupleIns.arrangement === "separate" ? "on" : ""} onClick={() => setCoupleIns({ ...coupleIns, arrangement: "separate" })}>Each has their own</button>
+                        </div>
+                      </div>
+                      {coupleIns.arrangement === "shared" ? (
+                        <>
+                          <div className="bk-f"><span>Who holds the policy?</span>
+                            <div className="bk-seg">
+                              <button type="button" className={coupleIns.holder === "p1" ? "on" : ""} onClick={() => setCoupleIns({ ...coupleIns, holder: "p1" })}>{details.name.trim() ? details.name.trim().split(" ")[0] : "You"}</button>
+                              <button type="button" className={coupleIns.holder === "p2" ? "on" : ""} onClick={() => setCoupleIns({ ...coupleIns, holder: "p2" })}>{partner.name.trim() ? partner.name.trim().split(" ")[0] : "Partner"}</button>
+                            </div>
+                          </div>
+                          <label className="bk-f"><span>Insurer</span>
+                            <select value={details.insurerId} onChange={(e) => setDetails({ ...details, insurerId: e.target.value })}>
+                              <option value="">Choose…</option>{insurers.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
+                            </select>
+                          </label>
+                          <label className="bk-f"><span>Member / policy no.</span><input value={details.policyNo} onChange={(e) => setDetails({ ...details, policyNo: e.target.value })} /></label>
+                        </>
+                      ) : (
+                        <>
+                          <label className="bk-f"><span>{details.name.trim() ? `${details.name.trim().split(" ")[0]}'s` : "Your"} insurer</span>
+                            <select value={details.insurerId} onChange={(e) => setDetails({ ...details, insurerId: e.target.value })}>
+                              <option value="">Choose…</option>{insurers.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
+                            </select>
+                          </label>
+                          <label className="bk-f"><span>{details.name.trim() ? `${details.name.trim().split(" ")[0]}'s` : "Your"} member / policy no.</span><input value={details.policyNo} onChange={(e) => setDetails({ ...details, policyNo: e.target.value })} /></label>
+                          <label className="bk-f"><span>{partner.name.trim() ? `${partner.name.trim().split(" ")[0]}'s` : "Partner's"} insurer</span>
+                            <select value={coupleIns.p2InsurerId} onChange={(e) => setCoupleIns({ ...coupleIns, p2InsurerId: e.target.value })}>
+                              <option value="">Choose…</option>{insurers.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
+                            </select>
+                          </label>
+                          <label className="bk-f"><span>{partner.name.trim() ? `${partner.name.trim().split(" ")[0]}'s` : "Partner's"} member / policy no.</span><input value={coupleIns.p2PolicyNo} onChange={(e) => setCoupleIns({ ...coupleIns, p2PolicyNo: e.target.value })} /></label>
+                        </>
+                      )}
+                    </>
+                  ) : (
                     <>
                       <label className="bk-f"><span>Insurer</span>
                         <select value={details.insurerId} onChange={(e) => setDetails({ ...details, insurerId: e.target.value })}>
@@ -588,7 +653,7 @@ export default function BookingFlow({ practiceName, types, clinicians, insurers,
                       </label>
                       <label className="bk-f"><span>Policy / member no.</span><input value={details.policyNo} onChange={(e) => setDetails({ ...details, policyNo: e.target.value })} /></label>
                     </>
-                  )}
+                  ))}
                 </>
               )}
               {type.mode === "either" && (
@@ -662,6 +727,19 @@ export default function BookingFlow({ practiceName, types, clinicians, insurers,
                 if (!details.name.trim()) { setErr("Please enter the parent/guardian name."); return; }
                 if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(details.email)) { setErr("Please enter a valid parent/guardian email."); return; }
               } else if (!/free\s+online\s+consultation/i.test(type.name) && !firstVisit) { setErr("Please let us know whether you've completed an intake form with us before."); return; }
+              if (/couples|marriage|pre-?marital/i.test(type.name)) {
+                if (!partner.name.trim()) { setErr("Please enter your partner's name."); return; }
+                if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(partner.email)) { setErr("Please enter a valid email for your partner."); return; }
+                if (details.path === "insurance") {
+                  if (coupleIns.arrangement === "shared") {
+                    if (!details.insurerId) { setErr("Please choose the insurer for the shared policy."); return; }
+                    if (!details.policyNo.trim()) { setErr("Please enter the member / policy number."); return; }
+                  } else {
+                    if (!details.insurerId || !details.policyNo.trim()) { setErr("Please enter your insurer and member number."); return; }
+                    if (!coupleIns.p2InsurerId || !coupleIns.p2PolicyNo.trim()) { setErr("Please enter your partner's insurer and member number."); return; }
+                  }
+                }
+              }
               if (policy && !agreed) { setErr("Please accept the cancellation policy."); return; }
               setErr(""); setStep("confirm");
             }} disabled={(!!policy && !agreed) || (!isMinorPeersService(type.name) && !forChild && !/free\s+online\s+consultation/i.test(type.name) && !firstVisit)}>Review booking</button>
@@ -687,7 +765,15 @@ export default function BookingFlow({ practiceName, types, clinicians, insurers,
               ) : (
                 <Row k="You" v={`${details.name}${details.email ? " · " + details.email : ""}`} />
               )}
-              {type.price > 0 && <Row k="Payment" v={details.path === "insurance" ? `Insurance${details.insurerId ? " · " + (insurers.find((i) => i.id === details.insurerId)?.name || "") : ""}` : "Self-pay"} />}
+              {/couples|marriage|pre-?marital/i.test(type.name) && partner.name.trim() && (
+                <Row k="Partner" v={`${partner.name}${partner.email ? " · " + partner.email : ""}`} />
+              )}
+              {(type.price > 0 || /couples|marriage|pre-?marital/i.test(type.name)) && <Row k="Payment" v={details.path === "insurance" ? `Insurance${details.insurerId ? " · " + (insurers.find((i) => i.id === details.insurerId)?.name || "") : ""}` : "Self-pay"} />}
+              {details.path === "insurance" && /couples|marriage|pre-?marital/i.test(type.name) && (
+                coupleIns.arrangement === "shared"
+                  ? <Row k="Policy holder" v={coupleIns.holder === "p2" ? (partner.name || "Partner") : (details.name || "You")} />
+                  : <Row k="Insurance" v={`Each partner their own${coupleIns.p2InsurerId ? " · partner: " + (insurers.find((i) => i.id === coupleIns.p2InsurerId)?.name || "") : ""}`} />
+              )}
               {type.price > 0 && <Row k="Fee" v={monthMode && picks.length > 0 ? `${money(type.price)} × ${picks.length} = ${money(type.price * picks.length)}` : money(type.price)} strong />}
               {details.notes.trim() && <Row k="Note" v={details.notes.trim()} />}
             </div>
@@ -719,7 +805,7 @@ export default function BookingFlow({ practiceName, types, clinicians, insurers,
             {intakeSent.length > 0 && <p className="bk-intake">We&apos;ve emailed your {intakeSent.join(" and ")} to <b>{details.email}</b>. Completing {intakeSent.length > 1 ? "them" : "it"} before your visit helps us give you the best care.</p>}
             <a className="bk-managelink" href={`/book/manage?preview=${preview}&id=${confirmed.id}`}>Need to change it? Manage this booking →</a>
             <a className="bk-managelink" href="/portal">See all your appointments →</a>
-            <button className="bk-textbtn" onClick={() => { setStep("service"); setType(null); setClin("any"); setDate(""); setSlot(null); setConfirmed(null); setSeriesResult(null); setMonthMode(false); setPicks([]); setDetails({ name: "", email: "", phone: "", path: "self_pay", insurerId: "", policyNo: "", notes: "" }); setChild({ name: "", dob: "", relationship: "" }); }}>Book another</button>
+            <button className="bk-textbtn" onClick={() => { setStep("service"); setType(null); setClin("any"); setDate(""); setSlot(null); setConfirmed(null); setSeriesResult(null); setMonthMode(false); setPicks([]); setDetails({ name: "", email: "", phone: "", dob: "", path: "self_pay", insurerId: "", policyNo: "", notes: "" }); setChild({ name: "", dob: "", relationship: "" }); setPartner({ name: "", email: "", phone: "", dob: "" }); setCoupleIns({ arrangement: "shared", holder: "p1", p2InsurerId: "", p2PolicyNo: "" }); }}>Book another</button>
           </section>
         )}
 

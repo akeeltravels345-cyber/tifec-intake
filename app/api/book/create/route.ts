@@ -9,6 +9,7 @@ import { caymanWhen } from "@/lib/caymanTime";
 import { attachVideoAndCalendar, sendIntakeInvite, sendBookingConfirmation } from "@/lib/bookingCore";
 import { portalToken } from "@/lib/portalAuth";
 import { addClients, clientInSystem, linkPartners } from "@/lib/clients";
+import { listInsurers } from "@/lib/billing";
 import { notifyClinician } from "@/lib/notifications";
 import { resolveDuration } from "@/lib/durationOptions";
 
@@ -18,13 +19,13 @@ export const dynamic = "force-dynamic";
  *  clinician, so a new person who books lands in the client hub (and an existing
  *  one just links). Best-effort — booking must never fail because of this.
  *  Returns the client id, or null if it couldn't be resolved. */
-async function ensureBookingClient(clinicianId: string, name: string, email: string, phone: string): Promise<string | null> {
+async function ensureBookingClient(clinicianId: string, name: string, email: string, phone: string, dob?: string): Promise<string | null> {
   try {
     const parts = name.trim().replace(/\s+/g, " ").split(" ");
     const first = parts[0] ?? "";
     const last = parts.length > 1 ? parts.slice(1).join(" ") : "";
     if (!first && !last) return null;
-    const { ids } = await addClients(clinicianId, [{ first, last, insurerId: null, profile: { email: email || undefined, phone: phone || undefined } }]);
+    const { ids } = await addClients(clinicianId, [{ first, last, insurerId: null, profile: { email: email || undefined, phone: phone || undefined, dob: dob || undefined } }]);
     return ids[0] ?? null;
   } catch (err) {
     console.error("booking -> client sync failed:", err);
@@ -90,6 +91,16 @@ export async function POST(req: Request) {
   // file and linked from the start, and the partner gets their own DSM-5 now.
   const partnerName = clean(body.partnerName, 120);
   const partnerEmail = clean(body.partnerEmail, 160);
+  const partnerPhone = clean(body.partnerPhone, 40);
+  const partnerDob = clean(body.partnerDob, 10);
+  const bookerDob = clean(body.bookerDob, 10);
+  // Couple insurance: one shared policy (we record WHICH partner holds it) or
+  // each partner on their own (we record each one's insurer + member no.), so
+  // the biller always knows who the insured is.
+  const coupleInsArrangement = body.coupleInsArrangement === "separate" ? "separate" : "shared";
+  const coupleInsHolder = body.coupleInsHolder === "p2" ? "p2" : "p1"; // p1 = booker, p2 = partner
+  const partnerInsurerId = clean(body.partnerInsurerId, 64);
+  const partnerPolicyNo = clean(body.partnerPolicyNo, 60);
   // Minor PEERS groups: a parent/guardian registers a child. name/email/phone
   // above are the GUARDIAN (the booker + billing contact); the child is the
   // participant captured here.
@@ -295,25 +306,48 @@ export async function POST(req: Request) {
   // A child booking creates the CHILD with the booker recorded as their guardian.
   const clientId = forChild
     ? await ensureChildClient(clinicianId, childName, childDob, { name, relationship: guardianRelationship, email, phone })
-    : await ensureBookingClient(clinicianId, name, email, phone);
+    : await ensureBookingClient(clinicianId, name, email, phone, bookerDob);
 
-  // Couple service with a partner given: create the partner's client record too,
-  // link the two profiles to each other, and record the partner on the appointment
-  // (so staff see them and the couples intake submission won't re-invite them).
-  const partnerValid = isCoupleService(type.name) && !!partnerName && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(partnerEmail);
+  // Couple service with a partner given: create the partner's full client record
+  // too (name, email, phone, DOB), link the two profiles, and record the partner
+  // on the appointment (so staff see them and the couples intake won't re-invite).
+  const isCouple = isCoupleService(type.name);
+  const partnerValid = isCouple && !!partnerName && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(partnerEmail);
   let partnerClientId: string | null = null;
+  if (isCouple && bookerDob) answers.push({ questionId: "_dob", label: "Date of birth", value: bookerDob });
   if (partnerValid) {
     answers.push({ questionId: "_partner_name", label: "Partner", value: partnerName });
     answers.push({ questionId: "_partner_email", label: "Partner email", value: partnerEmail });
-    partnerClientId = await ensureBookingClient(clinicianId, partnerName, partnerEmail, "");
+    if (partnerPhone) answers.push({ questionId: "_partner_phone", label: "Partner phone", value: partnerPhone });
+    if (partnerDob) answers.push({ questionId: "_partner_dob", label: "Partner date of birth", value: partnerDob });
+    partnerClientId = await ensureBookingClient(clinicianId, partnerName, partnerEmail, partnerPhone, partnerDob);
     if (clientId && partnerClientId) { try { await linkPartners(clientId, partnerClientId); } catch { /* best-effort */ } }
+  }
+
+  // Insurance on the appointment. The booker's insurer/policy go in the standard
+  // fields; for a couple we also record the arrangement and WHO holds the policy
+  // so the biller knows the insured for each partner.
+  const apptInsurerId = path === "insurance" ? (clean(body.insurerId, 64) || null) : null;
+  const apptPolicyNo = path === "insurance" ? clean(body.policyNo, 60) : "";
+  if (path === "insurance" && isCouple) {
+    if (coupleInsArrangement === "shared") {
+      const holderName = coupleInsHolder === "p2" ? (partnerName || "Partner") : name;
+      answers.push({ questionId: "_ins_arrangement", label: "Insurance", value: "One shared policy" });
+      answers.push({ questionId: "_ins_holder", label: "Policy holder", value: holderName });
+    } else {
+      const insurers = await listInsurers().catch(() => [] as { id: string; name: string }[]);
+      const nameOf = (id: string) => insurers.find((i) => i.id === id)?.name || id;
+      answers.push({ questionId: "_ins_arrangement", label: "Insurance", value: "Each partner their own policy" });
+      if (apptInsurerId) answers.push({ questionId: "_ins_primary", label: `${name || "Booker"} insurer`, value: `${nameOf(apptInsurerId)}${apptPolicyNo ? ` · ${apptPolicyNo}` : ""}` });
+      if (partnerInsurerId) answers.push({ questionId: "_partner_insurer", label: `${partnerName || "Partner"} insurer`, value: `${nameOf(partnerInsurerId)}${partnerPolicyNo ? ` · ${partnerPolicyNo}` : ""}` });
+    }
   }
 
   const apptFields = {
     kind: "appointment" as const, clientId, clientName: forChild ? childName : name, clientEmail: email, clinicianId, typeId: type.id,
     mode, status: "booked" as const, source: "client" as const,
-    insurancePath: path, insurerId: path === "insurance" ? clean(body.insurerId, 64) || null : null,
-    policyNo: path === "insurance" ? clean(body.policyNo, 60) : "",
+    insurancePath: path, insurerId: apptInsurerId,
+    policyNo: apptPolicyNo,
     intakeStatus, coupleId, answers,
     notes: [forChild ? `Guardian: ${name}${guardianRelationship ? ` (${guardianRelationship})` : ""}` : "", phone ? `Phone: ${phone}` : "", clean(body.notes, 500)].filter(Boolean).join(" · "),
   };
