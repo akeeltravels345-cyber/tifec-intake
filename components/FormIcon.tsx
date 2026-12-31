@@ -113,6 +113,12 @@ const SYMBOLS: Record<string, ReactNode> = {
       <path d="M14 2v6h6" />
     </>
   ),
+  mail: (
+    <>
+      <rect x="2" y="4" width="20" height="16" rx="2" />
+      <path d="m2 7 10 6 10-6" />
+    </>
+  ),
 };
 
 const KEY_TO_SYMBOL: Record<string, string> = {

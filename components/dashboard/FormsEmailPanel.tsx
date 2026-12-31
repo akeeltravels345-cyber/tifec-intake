@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import FormIcon from "@/components/FormIcon";
 
 type FormOpt = { key: string; label: string };
 type DirEntry = { id: string; name: string; email: string; phone: string };
@@ -107,33 +108,29 @@ export default function FormsEmailPanel({ forms }: { forms: FormOpt[] }) {
 
   return (
     <section style={{ maxWidth: 900, marginTop: 0, marginBottom: 24 }}>
-      {/* Slim action bar: reads as a tool for the forms below, not a form card. */}
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        style={{
-          display: "flex", alignItems: "center", gap: 12, width: "100%", textAlign: "left",
-          background: open ? "#eef6f5" : "#f4f9f8", border: "1px solid #d8e7e5",
-          borderRadius: open ? "12px 12px 0 0" : 12, borderBottom: open ? "none" : "1px solid #d8e7e5",
-          padding: "12px 16px", cursor: "pointer", font: "inherit",
-        }}
-      >
-        <span aria-hidden style={{
-          flex: "0 0 auto", width: 30, height: 30, borderRadius: 9, display: "grid", placeItems: "center",
-          background: "#2a8488", color: "#fff", fontSize: 15,
-        }}>✉</span>
-        <span style={{ flex: 1, minWidth: 0 }}>
-          <span style={{ display: "block", fontWeight: 700, color: "#17302f", fontSize: 15 }}>Email a set of forms to a client</span>
-          <span style={{ display: "block", fontSize: 13, color: "#5c6b6c" }}>Tick the forms, add who they are for, and send them in one email.</span>
-        </span>
-        {count > 0 && (
-          <span style={{ flex: "0 0 auto", background: "#2a8488", color: "#fff", fontSize: 12, fontWeight: 700, borderRadius: 999, padding: "2px 9px" }}>{count}</span>
-        )}
-        <span aria-hidden style={{ flex: "0 0 auto", fontSize: 16, color: "#2a8488" }}>{open ? "▴" : "▾"}</span>
-      </button>
+      {/* Same card language as the form cards below: just one that expands. */}
+      <div className="form-card">
+        <button
+          type="button"
+          onClick={() => setOpen((o) => !o)}
+          style={{
+            display: "flex", alignItems: "center", gap: 13, width: "100%", textAlign: "left",
+            background: "none", border: "none", padding: 0, cursor: "pointer", font: "inherit", color: "inherit",
+          }}
+        >
+          <div className="form-card-icon" style={{ background: "#d9edec" }}><FormIcon symbol="mail" /></div>
+          <div className="form-card-body" style={{ flex: 1 }}>
+            <div className="form-card-name">Email a set of forms to a client</div>
+            <div className="form-card-desc">Tick the forms, add who they are for, and send them in one email.</div>
+          </div>
+          {count > 0 && (
+            <span style={{ flex: "0 0 auto", background: "var(--brand,#2E3192)", color: "#fff", fontSize: 12, fontWeight: 700, borderRadius: 999, padding: "2px 9px" }}>{count}</span>
+          )}
+          <span aria-hidden style={{ flex: "0 0 auto", fontSize: 16, color: "var(--muted,#6b7e80)" }}>{open ? "▴" : "▾"}</span>
+        </button>
 
       {open && (
-        <div style={{ border: "1px solid #d8e7e5", borderTop: "none", borderRadius: "0 0 12px 12px", padding: 16, background: "#fff" }}>
+        <div style={{ marginTop: 16 }}>
           {/* Search */}
           <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12, flexWrap: "wrap" }}>
             <input
@@ -223,6 +220,7 @@ export default function FormsEmailPanel({ forms }: { forms: FormOpt[] }) {
           )}
         </div>
       )}
+      </div>
     </section>
   );
 }
