@@ -1,6 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore - react-dom ships no bundled type declarations in this project; createPortal exists at runtime.
+import { createPortal } from "react-dom";
 import type { Appointment, AppointmentType, AppointmentMode, AppointmentStatus, DayHours, DateOverride } from "@/lib/scheduling";
 import { getClinician } from "@/lib/clinicians";
 import { ROOMS, ROOM_ANSWER_KEY, ownerRoomOf, getRoom, roomIdForAppointment } from "@/lib/rooms";
@@ -70,20 +73,32 @@ const BADGE_ICONS: Record<string, React.ReactNode> = {
   collected: <><line x1="12" y1="1.5" x2="12" y2="22.5" /><path d="M17 5.5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" /></>, // collected (dollar)
 };
 function ApptBadges({ a }: { a: Appointment }) {
+  // Custom hover tooltip (instant), portalled to <body> so the small card's
+  // overflow can't clip it and the native ~1s title delay is avoided.
+  const [tip, setTip] = useState<{ text: string; x: number; y: number } | null>(null);
   const items: { key: string; title: string; color: string }[] = [];
   if (a.intakeMissing) items.push({ key: "intake", title: "Intake missing — forms not completed", color: "#b45309" });
   if (a.billingSessionId) items.push({ key: "logged", title: "Logged — session recorded for billing", color: "#475569" });
   if (a.billed) items.push({ key: "billed", title: "Billed — claim submitted to the payer", color: "#2563eb" });
   if (a.collected) items.push({ key: "collected", title: "Collected — payment received", color: "#15803d" });
   if (!items.length) return null;
+  const show = (e: ReactMouseEvent<HTMLSpanElement>, text: string) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    setTip({ text, x: r.left + r.width / 2, y: r.top });
+  };
   return (
     <div style={{ position: "absolute", top: 3, right: 4, display: "flex", gap: 2, zIndex: 2 }}>
       {items.map((b) => (
-        <span key={b.key} title={b.title} aria-label={b.title}
+        <span key={b.key} aria-label={b.title}
+          onMouseEnter={(e) => show(e, b.title)} onMouseLeave={() => setTip(null)}
           style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: 15, height: 15, borderRadius: 999, background: "rgba(255,255,255,0.92)", boxShadow: "0 1px 2px rgba(0,0,0,0.18)" }}>
           <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke={b.color} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{BADGE_ICONS[b.key]}</svg>
         </span>
       ))}
+      {tip && typeof document !== "undefined" && createPortal(
+        <div style={{ position: "fixed", left: tip.x, top: tip.y - 8, transform: "translate(-50%, -100%)", background: "#1f2937", color: "#fff", fontSize: 11, lineHeight: 1.3, padding: "4px 8px", borderRadius: 6, whiteSpace: "nowrap", pointerEvents: "none", zIndex: 9999, boxShadow: "0 2px 8px rgba(0,0,0,0.25)" }}>
+          {tip.text}
+        </div>, document.body)}
     </div>
   );
 }
