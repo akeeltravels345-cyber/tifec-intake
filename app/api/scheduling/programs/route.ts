@@ -2,10 +2,14 @@ import { NextResponse } from "next/server";
 import { getBillingUser } from "@/lib/billingRole";
 import { isSystemAdmin, type Clinician } from "@/lib/clinicians";
 import { runsPeers, isPeersProgram } from "@/lib/peers";
-import { listAppointmentTypes, listAppointments } from "@/lib/scheduling";
+import {
+  listAppointmentTypes, listAppointments, getAppointment,
+  createAppointment, updateAppointment, utcFromCayMinutes,
+} from "@/lib/scheduling";
 import {
   listEnrollment, listAllEnrollments, enrollStudent, unenrollStudent,
-  applyEnrollmentToUpcoming, removeStudentFromUpcoming, type EnrolledStudent,
+  applyEnrollmentToUpcoming, removeStudentFromUpcoming, seedSessionFromEnrollment,
+  type EnrolledStudent,
 } from "@/lib/peersPrograms";
 
 export const dynamic = "force-dynamic";
@@ -16,6 +20,12 @@ const canManagePeers = (c: Clinician) =>
   isSystemAdmin(c) || c.contact === "owner" || c.id === "donnet-oconnor" || c.id === "nick-oconnor" || runsPeers(c);
 
 const clean = (v: unknown, max = 200) => (v == null ? "" : String(v)).trim().slice(0, max);
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const TIME_RE = /^([01]?\d|2[0-3]):([0-5]\d)$/;
+const cayMinutesOfTime = (time: string): number | null => {
+  const m = TIME_RE.exec(time.trim());
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+};
 
 async function upcomingFor(typeId: string) {
   const appts = await listAppointments({ from: new Date().toISOString() });
@@ -81,6 +91,60 @@ export async function POST(req: Request) {
     const removedFrom = await removeStudentFromUpcoming(typeId, key);
     const upcoming = await upcomingFor(typeId);
     return NextResponse.json({ ok: true, students, removedFrom, upcoming });
+  }
+
+  // --- managing the group's weekly sessions straight from this page ---------
+  // All silent: moving or cancelling a session here does NOT email attendees
+  // (per the practice's "no client email without direction" rule).
+
+  if (action === "reschedule") {
+    const sessionId = clean(body.sessionId, 64);
+    const date = clean(body.date, 10);
+    const time = clean(body.time, 5);
+    const mins = cayMinutesOfTime(time);
+    if (!sessionId || !DATE_RE.test(date) || mins == null) return NextResponse.json({ error: "Pick a valid date and time." }, { status: 400 });
+    const appt = await getAppointment(sessionId);
+    if (!appt || appt.typeId !== typeId || appt.capacity <= 1) return NextResponse.json({ error: "Session not found." }, { status: 404 });
+    // Keep the session the same length when we move its start.
+    const lenMs = Math.max(0, Date.parse(appt.endAt) - Date.parse(appt.startAt)) || (t.durationMin || 60) * 60000;
+    const startAt = utcFromCayMinutes(date, mins);
+    const endAt = new Date(Date.parse(startAt) + lenMs).toISOString();
+    await updateAppointment(sessionId, { startAt, endAt } as never);
+    return NextResponse.json({ ok: true, upcoming: await upcomingFor(typeId) });
+  }
+
+  if (action === "cancelSession") {
+    const sessionId = clean(body.sessionId, 64);
+    const appt = await getAppointment(sessionId);
+    if (!appt || appt.typeId !== typeId || appt.capacity <= 1) return NextResponse.json({ error: "Session not found." }, { status: 404 });
+    await updateAppointment(sessionId, { status: "cancelled" } as never);
+    return NextResponse.json({ ok: true, upcoming: await upcomingFor(typeId) });
+  }
+
+  if (action === "addSession") {
+    const date = clean(body.date, 10);
+    const time = clean(body.time, 5);
+    const mins = cayMinutesOfTime(time);
+    if (!DATE_RE.test(date) || mins == null) return NextResponse.json({ error: "Pick a valid date and time." }, { status: 400 });
+    // A program is a service, not a clinician. Infer whose session this is: the
+    // clinician of an existing session of this group, else the current user if
+    // they run PEERS.
+    const all = await listAppointments({});
+    const existing = all
+      .filter((a) => a.typeId === typeId && a.kind === "appointment" && a.capacity > 1)
+      .sort((a, b) => b.startAt.localeCompare(a.startAt))[0];
+    const clinicianId = existing?.clinicianId || (runsPeers(user.clinician) ? user.clinician.id : "");
+    if (!clinicianId) return NextResponse.json({ error: "Create the first session on the calendar so we know who runs it." }, { status: 400 });
+    const startAt = utcFromCayMinutes(date, mins);
+    const endAt = new Date(Date.parse(startAt) + (t.durationMin || 90) * 60000).toISOString();
+    const created = await createAppointment({
+      kind: "appointment", clinicianId, typeId, clientName: t.name,
+      capacity: t.capacity, mode: t.mode === "either" ? "in_person" : t.mode,
+      startAt, endAt, status: "booked", source: "staff",
+    } as never);
+    // New session inherits the enrolled roster.
+    await seedSessionFromEnrollment(created);
+    return NextResponse.json({ ok: true, upcoming: await upcomingFor(typeId) });
   }
 
   return NextResponse.json({ error: "Unknown action." }, { status: 400 });
