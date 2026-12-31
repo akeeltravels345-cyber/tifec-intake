@@ -411,6 +411,11 @@ export interface Appointment {
   // withBillingFlags() so the calendar can show logged/billed/collected badges.
   billed?: boolean;              // the linked billing session has been submitted
   collected?: boolean;           // cash has come in on the linked session
+  // Derived (not stored): whether to flag the intake as missing, attached by
+  // withIntakeFlags(). TRUE only for a NEW patient (no earlier visit here) whose
+  // intake is still pending — established/pre-existing patients (physical intake
+  // on file) are never flagged, even if a stray record says pending.
+  intakeMissing?: boolean;
   videoEventId: string | null;   // provider cancellation key (Google Calendar event id)
   intakeReminderAt: string | null; // when the intake reminder email was sent (dedupe)
   coupleId: string | null;       // ties a couple's two intake submissions together (couples services)

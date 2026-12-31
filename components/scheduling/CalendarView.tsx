@@ -71,7 +71,7 @@ const BADGE_ICONS: Record<string, React.ReactNode> = {
 };
 function ApptBadges({ a }: { a: Appointment }) {
   const items: { key: string; title: string; color: string }[] = [];
-  if (a.intakeStatus === "pending") items.push({ key: "intake", title: "Intake missing — forms not completed", color: "#b45309" });
+  if (a.intakeMissing) items.push({ key: "intake", title: "Intake missing — forms not completed", color: "#b45309" });
   if (a.billingSessionId) items.push({ key: "logged", title: "Logged — session recorded for billing", color: "#475569" });
   if (a.billed) items.push({ key: "billed", title: "Billed — claim submitted to the payer", color: "#2563eb" });
   if (a.collected) items.push({ key: "collected", title: "Collected — payment received", color: "#15803d" });
@@ -783,7 +783,7 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
                         ) : (
                           <>
                             <ApptBadges a={a} />
-                            <div className="cal-appt-n" style={(a.intakeStatus === "pending" || a.billingSessionId || a.billed || a.collected) ? { paddingRight: 36 } : undefined}><b>{a.clientName || "Appointment"}</b></div>
+                            <div className="cal-appt-n" style={(a.intakeMissing || a.billingSessionId || a.billed || a.collected) ? { paddingRight: 36 } : undefined}><b>{a.clientName || "Appointment"}</b></div>
                             <div className="cal-appt-type">{cleanTypeName(t?.name) || service || "Appointment"}</div>
                             <div className="cal-appt-sub">{CAL_MODE_LABEL[a.mode]}</div>
                             <div className="cal-appt-m">{a.seriesId ? "↻ " : ""}{timeRange}{who === "all" ? ` · ${clinName(a.clinicianId).split(" ").slice(-1)}` : ""}</div>

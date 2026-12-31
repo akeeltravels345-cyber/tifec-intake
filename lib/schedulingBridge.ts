@@ -7,7 +7,7 @@
 
 import { insertSession, listSessions } from "./billing";
 import { collectedAtVisit, insuranceCash } from "./billingCalc";
-import { getAppointment, updateAppointment, listAppointmentTypes, getSchedulingSettings, type Appointment } from "./scheduling";
+import { getAppointment, updateAppointment, listAppointmentTypes, getSchedulingSettings, listAppointments, type Appointment } from "./scheduling";
 
 const CAY = 5; // Cayman UTC-5
 const cayDate = (iso: string) => new Date(Date.parse(iso) - CAY * 3600e3).toISOString().slice(0, 10);
@@ -58,6 +58,32 @@ export async function withBillingFlags(appts: Appointment[]): Promise<Appointmen
     if (!s) continue;
     a.billed = !!s.billedDate;
     a.collected = collectedAtVisit(s) > 0 || insuranceCash(s) > 0;
+  }
+  return appts;
+}
+
+/** Attach the derived `intakeMissing` flag. The intake is only "missing" for a
+ *  NEW patient whose intake is still pending — patients who predate this system
+ *  (physical intake on file) or who already have an earlier visit here are never
+ *  flagged, even if a stray record says pending. "Pending" is itself set only
+ *  when the online booking actually sent an intake, so this flags exactly new
+ *  clients and clients who were sent one. Mutates in place; loads the appointment
+ *  history once (only when some appointment is actually pending). */
+export async function withIntakeFlags(appts: Appointment[]): Promise<Appointment[]> {
+  const anyPending = appts.some((a) => a.kind === "appointment" && a.intakeStatus === "pending");
+  if (!anyPending) { for (const a of appts) a.intakeMissing = false; return appts; }
+  const all = await listAppointments({}).catch(() => [] as Appointment[]);
+  const norm = (s?: string) => (s || "").toLowerCase().replace(/\s+/g, " ").trim();
+  for (const a of appts) {
+    if (a.kind !== "appointment" || a.intakeStatus !== "pending") { a.intakeMissing = false; continue; }
+    const ae = norm(a.clientEmail), an = norm(a.clientName), cutoff = a.createdAt || "";
+    // Established here = they have an earlier (non-cancelled) appointment on record.
+    const established = all.some((x) => {
+      if (x.id === a.id || x.kind !== "appointment" || x.status === "cancelled") return false;
+      const match = (!!a.clientId && x.clientId === a.clientId) || (!!ae && norm(x.clientEmail) === ae) || (!!an && norm(x.clientName) === an);
+      return match && (x.createdAt || "") < cutoff;
+    });
+    a.intakeMissing = !established;
   }
   return appts;
 }
