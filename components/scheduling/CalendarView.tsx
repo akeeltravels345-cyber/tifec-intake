@@ -186,6 +186,62 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
   const [clientDir, setClientDir] = useState<{ id: string; name: string; email: string; phone: string }[]>([]);
   const clientDirLoaded = useRef(false);
   const [nameFocus, setNameFocus] = useState(false);
+  // Group roster: typeahead focus + feedback for "copy last week's roster".
+  const [rosterFocus, setRosterFocus] = useState(false);
+  const [copyMsg, setCopyMsg] = useState("");
+
+  // Add one attendee to the open group draft, de-duped on name+email and capped
+  // at the session's seats. Used by both the roster typeahead and manual Add.
+  function addAttendee(a: { name: string; email?: string; phone?: string }) {
+    setDraft((d) => {
+      if (!d) return d;
+      const cap = d.capacity || 1;
+      const list = d.attendees || [];
+      if (list.length >= cap) return d;
+      const key = (x: { name: string; email: string }) => `${x.name.trim().toLowerCase().replace(/\s+/g, " ")}|${(x.email || "").trim().toLowerCase()}`;
+      const incoming = { name: (a.name || "").trim(), email: (a.email || "").trim(), phone: (a.phone || "").trim() };
+      if (!incoming.name) return d;
+      if (list.some((x) => key(x) === key(incoming))) return d;
+      return { ...d, attendees: [...list, incoming] };
+    });
+  }
+
+  // "Copy last week's roster": pull the most recent earlier session of the SAME
+  // group (same type + clinician, a group with seats) and merge its attendees in,
+  // de-duped and capped. Saves re-typing a stable weekly group every week.
+  async function copyLastRoster() {
+    if (!draft || !draft.typeId || !draft.clinicianId || !draft._date) return;
+    const thisStart = utcFromCay(draft._date, draft._startMin ?? 0);
+    const fromIso = new Date(Date.parse(thisStart) - 70 * 86400e3).toISOString();
+    setCopyMsg("Looking…");
+    try {
+      const q = new URLSearchParams({ from: fromIso, to: thisStart, clinicianId: draft.clinicianId });
+      const res = await fetch(`/api/scheduling/appointments?${q}`);
+      const data = await res.json().catch(() => ({}));
+      const prior = ((data.appointments || []) as Appointment[])
+        .filter((a) => a.typeId === draft.typeId && (a.capacity || 1) > 1 && a.status !== "cancelled" && Date.parse(a.startAt) < Date.parse(thisStart) && (a.attendees || []).length > 0)
+        .sort((a, b) => Date.parse(b.startAt) - Date.parse(a.startAt))[0];
+      if (!prior) { setCopyMsg("No earlier session with a roster found."); return; }
+      const cap = draft.capacity || 1;
+      const key = (x: { name: string; email: string }) => `${x.name.trim().toLowerCase().replace(/\s+/g, " ")}|${(x.email || "").trim().toLowerCase()}`;
+      const existing = draft.attendees || [];
+      const have = new Set(existing.map(key));
+      const merged = [...existing];
+      let added = 0;
+      for (const a of prior.attendees) {
+        if (merged.length >= cap) break;
+        if (have.has(key(a))) continue;
+        merged.push({ name: a.name, email: a.email, phone: a.phone || "" });
+        have.add(key(a));
+        added++;
+      }
+      setDraft((d) => (d ? { ...d, attendees: merged } : d));
+      setCopyMsg(added ? `Added ${added} student${added === 1 ? "" : "s"}. Remember to Save.` : "Everyone was already on the list.");
+    } catch {
+      setCopyMsg("Couldn't load the previous session.");
+    }
+  }
+
   const days = view === "day" ? [anchor] : Array.from({ length: 7 }, (_, i) => addDays(monday, i));
   // Month grid: six Mon-start weeks covering the month of `anchor`.
   const monthGrid = (() => {
@@ -253,6 +309,8 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
       .then((d) => setClientDir(Array.isArray(d.clients) ? d.clients : []))
       .catch(() => {});
   }, [draft]);
+  // Clear the roster copy feedback when a different session (or none) is opened.
+  useEffect(() => { setCopyMsg(""); setRosterFocus(false); }, [draft?.id]);
   // Phones open on Day view — a 7-column week grid is unusable at phone width.
   // Only nudges the initial default; a manual pick of Week/Month afterwards stays.
   useEffect(() => {
@@ -936,13 +994,49 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
                       </div>
                     ))}
                     {(draft.attendees || []).length < (draft.capacity || 1) ? (
-                      <div className="cal-att-add">
-                        <input placeholder="Name" value={attName} onChange={(e) => setAttName(e.target.value)} />
+                      <div className="cal-att-add" style={{ position: "relative" }}>
+                        <input placeholder="Add student — type a name" value={attName}
+                          onChange={(e) => setAttName(e.target.value)}
+                          onFocus={() => setRosterFocus(true)}
+                          onBlur={() => setTimeout(() => setRosterFocus(false), 150)}
+                          autoComplete="off" />
                         <input placeholder="Email (optional)" value={attEmail} onChange={(e) => setAttEmail(e.target.value)} />
-                        <button type="button" onClick={() => { if (!attName.trim()) return; setDraft({ ...draft, attendees: [...(draft.attendees || []), { name: attName.trim(), email: attEmail.trim(), phone: "" }] }); setAttName(""); setAttEmail(""); }}>Add</button>
+                        <button type="button" onClick={() => { if (!attName.trim()) return; addAttendee({ name: attName, email: attEmail }); setAttName(""); setAttEmail(""); }}>Add</button>
+                        {(() => {
+                          const q = attName.trim().toLowerCase();
+                          if (!rosterFocus || q.length < 2) return null;
+                          const keyOf = (x: { name: string; email: string }) => `${x.name.trim().toLowerCase().replace(/\s+/g, " ")}|${(x.email || "").trim().toLowerCase()}`;
+                          const have = new Set((draft.attendees || []).map(keyOf));
+                          const matches = clientDir
+                            .filter((c) => c.name.toLowerCase().includes(q) || c.email.toLowerCase().includes(q))
+                            .filter((c) => !have.has(keyOf(c)))
+                            .slice(0, 6);
+                          if (!matches.length) return null;
+                          return (
+                            <div style={{ position: "absolute", top: "100%", left: 0, right: 0, zIndex: 50, background: "var(--card,#fff)", border: "1px solid var(--line,#d7e3e4)", borderRadius: 8, boxShadow: "0 6px 20px rgba(0,0,0,.14)", marginTop: 4, maxHeight: 240, overflowY: "auto" }}>
+                              {matches.map((c) => (
+                                <button key={c.id} type="button"
+                                  onMouseDown={(e) => { e.preventDefault(); addAttendee({ name: c.name, email: c.email, phone: c.phone }); setAttName(""); setAttEmail(""); setRosterFocus(false); }}
+                                  style={{ display: "block", width: "100%", textAlign: "left", padding: "8px 12px", border: 0, borderBottom: "1px solid var(--line,#eef2f2)", background: "transparent", color: "var(--ink,#15302f)", fontWeight: 400, cursor: "pointer", font: "inherit" }}>
+                                  <span style={{ fontWeight: 600 }}>{c.name}</span>
+                                  {c.email
+                                    ? <span style={{ color: "var(--muted,#6b7e80)", fontSize: 12.5 }}>{"  "}{c.email}</span>
+                                    : <span style={{ color: "#b00020", fontSize: 12 }}>{"  "}no email on file</span>}
+                                </button>
+                              ))}
+                            </div>
+                          );
+                        })()}
                       </div>
                     ) : <p className="cal-roster-hint">Full. Remove someone to free a seat.</p>}
-                    <p className="cal-roster-hint">Remember to Save.</p>
+                    <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginTop: 6 }}>
+                      <button type="button" onClick={copyLastRoster}
+                        style={{ font: "inherit", fontSize: 12.5, fontWeight: 600, color: "var(--teal-deep,#176b3a)", background: "transparent", border: "1px solid var(--line,#d7e3e4)", borderRadius: 7, padding: "5px 10px", cursor: "pointer" }}>
+                        ⟳ Copy last week&apos;s roster
+                      </button>
+                      {copyMsg && <span style={{ fontSize: 12.5, color: "var(--muted,#6b7e80)" }}>{copyMsg}</span>}
+                    </div>
+                    <p className="cal-roster-hint">Pick a student to add them instantly, or copy last week&apos;s group. Remember to Save.</p>
                   </>
                 )}
               </div>
