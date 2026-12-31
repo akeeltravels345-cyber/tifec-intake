@@ -94,8 +94,8 @@ function ApptBadges({ a }: { a: Appointment }) {
       {items.map((b) => (
         <span key={b.key} aria-label={b.title}
           onMouseEnter={(e) => show(e, b.title)} onMouseLeave={() => setTip(null)}
-          style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: 15, height: 15, borderRadius: 999, background: "rgba(255,255,255,0.92)", boxShadow: "0 1px 2px rgba(0,0,0,0.18)" }}>
-          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke={b.color} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{BADGE_ICONS[b.key]}</svg>
+          style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: 19, height: 19, borderRadius: 999, background: "rgba(255,255,255,0.92)", boxShadow: "0 1px 2px rgba(0,0,0,0.18)" }}>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={b.color} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{BADGE_ICONS[b.key]}</svg>
         </span>
       ))}
       {tip && typeof document !== "undefined" && createPortal(
@@ -801,7 +801,7 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
                         ) : (
                           <>
                             <ApptBadges a={a} />
-                            <div className="cal-appt-n" style={(a.intakeMissing || a.billingSessionId || a.billed || a.collected) ? { paddingRight: 36 } : undefined}><b>{a.clientName || "Appointment"}</b></div>
+                            <div className="cal-appt-n" style={(a.intakeMissing || a.billingSessionId || a.billed || a.collected) ? { paddingRight: 44 } : undefined}><b>{a.clientName || "Appointment"}</b></div>
                             <div className="cal-appt-type">{cleanTypeName(t?.name) || service || "Appointment"}</div>
                             <div className="cal-appt-sub">{CAL_MODE_LABEL[a.mode]}</div>
                             <div className="cal-appt-m">{a.seriesId ? "↻ " : ""}{timeRange}{who === "all" ? ` · ${clinName(a.clinicianId).split(" ").slice(-1)}` : ""}</div>
