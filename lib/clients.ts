@@ -79,7 +79,7 @@ export interface ClientProfile {
 export type SentEmailKind =
   | "invoice" | "claim" | "authorization"                 // billing
   | "booking" | "intake" | "reminder" | "reschedule"      // scheduling
-  | "cancel" | "waitlist" | "birthday" | "portal" | "other";
+  | "cancel" | "waitlist" | "birthday" | "portal" | "payment" | "other";
 export interface SentEmail {
   id: string;
   at: string;                 // ISO timestamp
@@ -938,7 +938,7 @@ const EMAIL_KIND_LABEL: Record<SentEmailKind, string> = {
   booking: "booking confirmation",
   intake: "intake invite", reminder: "appointment reminder", reschedule: "reschedule notice",
   cancel: "cancellation notice", waitlist: "waitlist offer", birthday: "birthday greeting",
-  portal: "portal link", other: "email",
+  portal: "portal link", payment: "payment link", other: "email",
 };
 
 /** A client email came back failed: record a dashboard issue (shown on /admin and

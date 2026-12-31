@@ -20,7 +20,7 @@ export async function POST(req: Request) {
   // the owner's money rules (practice = commission/expenses, settings = splits)
   // stay owner-only, enforced per entity below.
   if (!canConfigureBilling(role)) return NextResponse.json({ error: "Not allowed." }, { status: 403 });
-  const ownerOnly = (entity: string) => (entity === "practice" || entity === "settings") && !canConfigure(role);
+  const ownerOnly = (entity: string) => (entity === "practice" || entity === "settings" || entity === "paysentry") && !canConfigure(role);
 
   let body: Record<string, unknown>;
   try {
@@ -119,6 +119,21 @@ export async function POST(req: Request) {
         };
       }
       await savePracticeConfig(next);
+      return NextResponse.json({ ok: true });
+    }
+
+    if (entity === "paysentry") {
+      // Non-secret online-payment switches only. Gateway credentials live in the
+      // PAYSENTRY_* env vars, never here.
+      const p = (body.payments ?? {}) as Record<string, unknown>;
+      const current = await getPracticeConfig();
+      await savePracticeConfig({
+        ...current,
+        payments: {
+          enabled: p.enabled === true || p.enabled === "true",
+          currency: p.currency === "USD" ? "USD" : "KYD",
+        },
+      });
       return NextResponse.json({ ok: true });
     }
 

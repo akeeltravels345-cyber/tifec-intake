@@ -1,8 +1,9 @@
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { getBillingUser, isBiller, isOwner } from "@/lib/billingRole";
-import { listSessions } from "@/lib/billing";
+import { listSessions, getPracticeConfig } from "@/lib/billing";
 import { selfPayOutstanding, uncollectedCopay } from "@/lib/billingCalc";
+import { paysentryConfigured } from "@/lib/paysentry";
 import Foldable from "@/components/billing/Foldable";
 import NewGlow from "@/components/billing/NewGlow";
 import OwedActions from "@/components/billing/OwedActions";
@@ -23,6 +24,8 @@ export default async function BalancesPage() {
   // THEIR clients owe (their own sessions), never anyone else's.
   const seesAll = isBiller(user.role) || isOwner(user.role) || isAdmin;
   const sessions = seesAll ? await listSessions() : await listSessions({ clinicianId: user.clinician.id });
+  const cfg = await getPracticeConfig();
+  const paymentsEnabled = !!cfg.payments?.enabled && paysentryConfigured();
 
   interface Row { clientId: string | null; name: string; selfPay: number; copay: number; total: number; oldest: string; count: number; hasSelfPay: boolean; sessionIds: string[]; }
   const byClient = new Map<string, Row>();
@@ -81,6 +84,7 @@ export default async function BalancesPage() {
                     <OwedActions
                       row={{ clientId: r.clientId, name: r.name, total: r.total, copay: r.copay, selfPay: r.selfPay, sessionIds: r.sessionIds, hasSelfPay: r.hasSelfPay }}
                       today={caymanToday()}
+                      paymentsEnabled={paymentsEnabled}
                     />
                   )}
                 </td>

@@ -133,6 +133,13 @@ export interface ServicesInvoiceConfig {
   accountNumber?: string;
   routingNumber?: string;
 }
+/** Online card payments via PaySentry (the Cayman gateway Butterfield certifies
+ *  for KYD settlement). The actual gateway credentials live in env vars
+ *  (PAYSENTRY_*) — never the DB — so this only holds the non-secret switches. */
+export interface PaymentsConfig {
+  enabled: boolean;              // show pay links / let clients pay online
+  currency?: "KYD" | "USD";      // what clients are charged in (default KYD)
+}
 export interface PracticeConfig {
   billerCommissionPct: number; // % of insurance collected paid to the biller
   processingFeePct?: number; // builder's platform fee — % of TOTAL cash collected
@@ -149,6 +156,9 @@ export interface PracticeConfig {
   /** The admin's fixed monthly services invoice (Akeel). Its own cost line on the
    *  owner overview + a printable invoice. */
   servicesInvoice?: ServicesInvoiceConfig;
+  /** Online card payments (PaySentry). Off until the owner enables it in Setup
+   *  and the PAYSENTRY_* env credentials are present. */
+  payments?: PaymentsConfig;
 }
 export const DEFAULT_PRACTICE_CONFIG: PracticeConfig = {
   billerCommissionPct: 3,
@@ -157,6 +167,7 @@ export const DEFAULT_PRACTICE_CONFIG: PracticeConfig = {
   // cash collected on/after this date, so nothing is charged for the rest of 2026.
   processingFeeStart: "2027-01-01",
   provider: {},
+  payments: { enabled: false, currency: "KYD" },
   runningExpenses: [
     { id: "mktg", name: "Marketing & admin", detail: "Akeel O'Connor", amount: 1300, breakdown: [
       { label: "Social media", amount: 500 }, { label: "Web support", amount: 500 }, { label: "Ads", amount: 300 } ] },

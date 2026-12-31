@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { caymanYearMonth } from "@/lib/caymanTime";
 import { getBillingUser, canConfigure, canConfigureBilling, isOwner, isBiller } from "@/lib/billingRole";
 import { listInsurers, listCptCodes, listClinicianSettings, getPracticeConfig, cptVariantList } from "@/lib/billing";
+import { paysentryConfigured } from "@/lib/paysentry";
 import { CLINICIANS } from "@/lib/clinicians";
 import SetupClient from "@/components/billing/SetupClient";
 
@@ -39,6 +40,8 @@ export default async function SetupPage() {
       billerName={biller.name}
       billerInitials={initials(biller.name)}
       servicesInvoice={cfg.servicesInvoice}
+      payments={cfg.payments ?? { enabled: false, currency: "KYD" }}
+      paysentryReady={paysentryConfigured()}
     />
   );
 }

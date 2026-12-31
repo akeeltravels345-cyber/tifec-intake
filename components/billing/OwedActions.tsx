@@ -16,13 +16,32 @@ export interface OwedRowActions {
   hasSelfPay: boolean;
 }
 
-export default function OwedActions({ row, today }: { row: OwedRowActions; today: string }) {
+export default function OwedActions({ row, today, paymentsEnabled }: { row: OwedRowActions; today: string; paymentsEnabled?: boolean }) {
   const router = useRouter();
   const [mode, setMode] = useState<null | "collect" | "discount">(null);
   const [amount, setAmount] = useState(row.total.toFixed(2));
   const [date, setDate] = useState(today);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [linkState, setLinkState] = useState<"" | "sending" | "sent" | "error">("");
+
+  async function sendPayLink() {
+    setLinkState("sending");
+    try {
+      const res = await fetch("/api/billing/pay-link", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clientId: row.clientId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) { setLinkState("error"); setErr(data.error || "Couldn't send the link."); return; }
+      setLinkState(data.sent ? "sent" : "error");
+      if (!data.sent) setErr(data.reason || "Email isn't set up.");
+      setTimeout(() => setLinkState(""), 4000);
+    } catch {
+      setLinkState("error"); setErr("Network error.");
+    }
+  }
 
   function open(m: "collect" | "discount") {
     setErr("");
@@ -64,6 +83,12 @@ export default function OwedActions({ row, today }: { row: OwedRowActions; today
       <div className="bal-acts">
         <button type="button" className="bal-collect" onClick={() => open("collect")} title="Record a payment you received">Collected</button>
         <button type="button" className="bal-discount" onClick={() => open("discount")} title="Forgive part or all of what's owed (a discount / write-down)">Discount</button>
+        {paymentsEnabled && (
+          <button type="button" className="bal-edit" onClick={sendPayLink} disabled={linkState === "sending"}
+            title="Email this client a secure link to pay online">
+            {linkState === "sending" ? "Sending…" : linkState === "sent" ? "Link sent ✓" : linkState === "error" ? "Failed — retry" : "Pay link"}
+          </button>
+        )}
         <Link href={editHref} className="bal-edit" title={row.sessionIds.length === 1 ? "Edit this charge" : "Open the record to edit a charge"}>Edit</Link>
         <Link href={invoiceHref} className="bal-invoice">Invoice →</Link>
       </div>

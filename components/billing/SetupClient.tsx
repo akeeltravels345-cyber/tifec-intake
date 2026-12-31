@@ -51,7 +51,7 @@ async function post(body: Record<string, unknown>) {
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "Save failed");
 }
 
-export default function SetupClient({ insurers: insIn, cptCodes: cptIn, clinicians, settings: setIn, billerPct: pctIn, processingFeePct: procIn = 0, isAdmin = false, isBillerUser = false, expenses: expIn, monthlyExpenses = {}, currentMonthKey, provider: provIn, renderingClinicians = [], billerName, billerInitials, canManageMoney = true, canSeeProvider = true, servicesInvoice: svcIn, processingFeeStart: feeStartIn = "" }: {
+export default function SetupClient({ insurers: insIn, cptCodes: cptIn, clinicians, settings: setIn, billerPct: pctIn, processingFeePct: procIn = 0, isAdmin = false, isBillerUser = false, expenses: expIn, monthlyExpenses = {}, currentMonthKey, provider: provIn, renderingClinicians = [], billerName, billerInitials, canManageMoney = true, canSeeProvider = true, servicesInvoice: svcIn, processingFeeStart: feeStartIn = "", payments: payIn, paysentryReady = false }: {
   insurers: Insurer[]; cptCodes: Cpt[]; clinicians: ClinRef[]; settings: Setting[];
   billerPct: number; processingFeePct?: number; isAdmin?: boolean; expenses: Expense[]; provider?: Provider; renderingClinicians?: ClinRef[];
   /** The admin's fixed monthly services invoice (Akeel) — owner/admin only. */
@@ -67,6 +67,10 @@ export default function SetupClient({ insurers: insIn, cptCodes: cptIn, clinicia
   isBillerUser?: boolean;
   /** Practice/provider details (CMS-1500) — biller + admin only, not the owner. */
   canSeeProvider?: boolean;
+  /** Online card payments (PaySentry) — owner only. */
+  payments?: { enabled: boolean; currency?: "KYD" | "USD" };
+  /** True when the PAYSENTRY_* gateway credentials are present in the environment. */
+  paysentryReady?: boolean;
 }) {
   const router = useRouter();
   const [toast, setToast] = useState("");
@@ -108,6 +112,11 @@ export default function SetupClient({ insurers: insIn, cptCodes: cptIn, clinicia
   const setSvcField = (k: keyof SvcInvoice, v: string | boolean) => setSvc((s) => ({ ...s, [k]: v }));
   const updSvcLine = (i: number, patch: Partial<SvcLine>) => setSvc((s) => ({ ...s, lineItems: s.lineItems.map((l, k) => (k === i ? { ...l, ...patch } : l)) }));
   const saveSvc = () => run({ entity: "practice", servicesInvoice: svc }, "Services invoice saved");
+
+  // Online card payments (PaySentry). Only the non-secret switches live here —
+  // the gateway credentials are env vars (PAYSENTRY_*), shown as a status below.
+  const [pay, setPay] = useState<{ enabled: boolean; currency: "KYD" | "USD" }>({ enabled: !!payIn?.enabled, currency: payIn?.currency === "USD" ? "USD" : "KYD" });
+  const savePayments = () => run({ entity: "paysentry", payments: pay }, "Online payments saved");
 
   // Running expenses are PER MONTH: each month can carry its own set. A month with
   // no snapshot inherits the most recent earlier month's (or the base list).
@@ -351,6 +360,37 @@ export default function SetupClient({ insurers: insIn, cptCodes: cptIn, clinicia
           <div style={{ padding: "12px 16px 16px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
             <a href="/billing/services-invoice" target="_blank" rel="noreferrer" style={{ fontSize: 13, color: "var(--teal, #2E8E93)", fontWeight: 600 }}>View invoice →</a>
             <button className="su-save" onClick={saveSvc}>Save services invoice</button>
+          </div>
+        </div>
+      </div>
+
+      {/* Online card payments — PaySentry (Cayman gateway, KYD settlement via Butterfield) */}
+      <div className="su-sec">
+        <div className="su-sechead"><h2 className="su-sech">Online payments<span className="su-tag">{pay.enabled ? "on" : "off"}</span></h2><span className="su-hint">Let clients pay what they owe by card online. Staff get a <b>Pay link</b> button on &ldquo;Owed by clients&rdquo; that emails the client a secure PaySentry page; paid balances update automatically. Card details never touch our systems. Gateway keys are stored privately as environment variables, never in the app.</span></div>
+        <div className="su-card">
+          <div style={{ padding: "12px 16px" }}>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13 }}><input type="checkbox" className="su-check" checked={pay.enabled} onChange={(e) => setPay((p) => ({ ...p, enabled: e.target.checked }))} /> Enable online card payments</label>
+          </div>
+          <div className="cd-grid" style={{ borderTop: "1px solid var(--line)" }}>
+            <div className="cd-f"><span className="cd-fl">Charge currency</span>
+              <select className="ls-in" value={pay.currency} onChange={(e) => setPay((p) => ({ ...p, currency: e.target.value === "USD" ? "USD" : "KYD" }))}>
+                <option value="KYD">KYD — Cayman dollars</option>
+                <option value="USD">USD — US dollars</option>
+              </select>
+            </div>
+            <div className="cd-f"><span className="cd-fl">Gateway credentials</span>
+              <div style={{ fontSize: 13, fontWeight: 600, color: paysentryReady ? "var(--teal, #2E8E93)" : "#B4433B", padding: "6px 0" }}>
+                {paysentryReady ? "Detected ✓" : "Not set — add PAYSENTRY_* env vars"}
+              </div>
+            </div>
+          </div>
+          {!paysentryReady && (
+            <div style={{ padding: "0 16px 12px", fontSize: 12.5, color: "var(--muted)", lineHeight: 1.6 }}>
+              Set <code>PAYSENTRY_API_KEY</code>, <code>PAYSENTRY_API_USERNAME</code>, <code>PAYSENTRY_API_PASSWORD</code> and <code>PAYSENTRY_NOTIFICATION_SECRET</code> (and <code>PAYSENTRY_LIVE=1</code> to go live) in the server environment. Until then, online payments stay off even if enabled here.
+            </div>
+          )}
+          <div style={{ padding: "12px 16px 16px", display: "flex", justifyContent: "flex-end" }}>
+            <button className="su-save" onClick={savePayments}>Save online payments</button>
           </div>
         </div>
       </div>
