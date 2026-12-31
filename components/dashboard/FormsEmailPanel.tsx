@@ -130,9 +130,9 @@ export default function FormsEmailPanel({ forms }: { forms: FormOpt[] }) {
         </button>
 
       {open && (
-        <div style={{ marginTop: 16 }}>
+        <div style={{ marginTop: 16, maxWidth: 560 }}>
           {/* 1. Who the forms are for. */}
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "flex-start", marginBottom: 16 }}>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "flex-start", marginBottom: 16 }}>
             <div style={{ flex: "1 1 220px", position: "relative" }}>
               <label style={{ display: "block", fontSize: 12, color: "#55636a", marginBottom: 4, whiteSpace: "nowrap" }}>Client name</label>
               <input
@@ -171,7 +171,7 @@ export default function FormsEmailPanel({ forms }: { forms: FormOpt[] }) {
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder="Search forms…"
-              style={{ ...inputStyle, flex: "1 1 240px" }}
+              style={{ ...inputStyle, flex: "0 1 300px" }}
             />
             <span style={{ fontSize: 12.5, color: "#7a858a" }}>
               {count > 0 ? <>{count} selected · <button type="button" onClick={clearAll} style={linkBtn}>Clear</button></> : `${shownCount} form${shownCount === 1 ? "" : "s"}`}
@@ -195,10 +195,10 @@ export default function FormsEmailPanel({ forms }: { forms: FormOpt[] }) {
                         {allOn ? "Clear" : "Select all"}
                       </button>
                     </div>
-                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: "2px 16px" }}>
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "2px 20px" }}>
                       {g.items.map((f) => (
-                        <label key={f.key} style={{ display: "flex", alignItems: "center", gap: 9, fontSize: 14, cursor: "pointer", padding: "4px 0" }}>
-                          <input type="checkbox" checked={!!picked[f.key]} onChange={() => toggle(f.key)} />
+                        <label key={f.key} style={{ display: "flex", alignItems: "flex-start", gap: 9, fontSize: 14, lineHeight: 1.35, cursor: "pointer", padding: "5px 0" }}>
+                          <input type="checkbox" checked={!!picked[f.key]} onChange={() => toggle(f.key)} style={{ marginTop: 3, flex: "none" }} />
                           <span>{f.label}</span>
                         </label>
                       ))}
