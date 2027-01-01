@@ -926,9 +926,14 @@ export async function recordSentEmail(id: string, entry: Omit<SentEmail, "id" | 
   const row: SentEmail = { id: randomId(), at: new Date().toISOString(), ...entry };
   const list = [...(client.profile.sentEmails ?? []), row];
   const saved = await updateClient(id, client.insurerId, { ...client.profile, sentEmails: list });
-  // A client email that didn't send raises an in-app alert (dashboard + bell) so
-  // staff can fix the address and resend. Best-effort — never breaks logging.
-  if (!entry.ok) { try { await alertClientEmailFailure(id, entry.kind, entry.reason || "unknown error"); } catch { /* non-fatal */ } }
+  if (!entry.ok) {
+    // A client email that didn't send alerts the client's own clinician(s) so they
+    // can fix the address and resend. Best-effort — never breaks logging.
+    try { await notifyClientEmailProblem(id, { kind: entry.kind, reason: entry.reason || "unknown error" }); } catch { /* non-fatal */ }
+  } else {
+    // A successful send to an address clears any earlier bounce flag on it.
+    try { const { resolveBounce } = await import("./emailBounces"); await resolveBounce(entry.to); } catch { /* non-fatal */ }
+  }
   return saved;
 }
 
@@ -941,23 +946,42 @@ const EMAIL_KIND_LABEL: Record<SentEmailKind, string> = {
   portal: "portal link", payment: "payment link", other: "email",
 };
 
-/** A client email came back failed: record a dashboard issue (shown on /admin and
- *  counted on Today) and ping every admin/owner's notification bell. Carries the
- *  failure reason and a link to the client to resend, but no client name or email
- *  in the plaintext stores (same privacy rule as the rest of our notifications). */
-async function alertClientEmailFailure(clientId: string, kind: SentEmailKind, reason: string): Promise<void> {
-  const label = EMAIL_KIND_LABEL[kind] || "email";
+/** A client email didn't land — either rejected at send time or bounced later
+ *  (the Resend webhook). Alerts the CLIENT'S OWN clinician(s) — not admins — so the
+ *  person who owns the relationship fixes the address and resends. The in-app /
+ *  push body carries no client name or address (same privacy rule as the rest of
+ *  our notifications); the clinician's own email names their client. When bounced,
+ *  the address is flagged so the calendar shows it on that client's appointments.
+ *  Exported so the bounce webhook can reuse the exact same routing. */
+export async function notifyClientEmailProblem(clientId: string, opts: { kind?: SentEmailKind; reason: string; bounced?: boolean }): Promise<void> {
+  const label = EMAIL_KIND_LABEL[opts.kind || "other"] || "email";
   const href = `/billing/clients/${clientId}`;
+  const client = await getClient(clientId).catch(() => null);
+  const clinicianIds = client?.clinicianIds ?? [];
+  if (!clinicianIds.length) return; // no owning clinician to route to; nothing to do
+  const title = opts.bounced ? "A client's email bounced" : "A client email didn't send";
+  const firstName = (client?.first || "your client").trim() || "your client";
   try {
-    const { insertFeedback } = await import("./feedback");
-    await insertFeedback("Email delivery failure", `A client ${label} email could not be sent: ${reason}\nOpen the client to check the address and resend: ${href}`, "system");
-  } catch { /* non-fatal */ }
-  try {
-    const [{ notifyClinician }, { CLINICIANS }] = await Promise.all([import("./notifications"), import("./clinicians")]);
-    const recipients = CLINICIANS.filter((c) => c.contact === "admin" || c.contact === "owner");
-    await Promise.all(recipients.map((c) => notifyClinician(c.id, {
-      type: "alert", title: "A client email didn't send", body: `${label} · ${reason}`, url: href,
-    }).catch(() => {})));
+    const [{ notifyClinician }, { getClinician }, { sendBrandedEmail }] = await Promise.all([
+      import("./notifications"), import("./clinicians"), import("./email"),
+    ]);
+    await Promise.all(clinicianIds.map(async (cid) => {
+      // In-app + push: PHI-free (no name / address), link opens the client record.
+      await notifyClinician(cid, { type: "alert", title, body: `${label} · ${opts.reason}`, url: href }).catch(() => {});
+      // Email the clinician directly (they asked to hear about it by email too).
+      const clin = getClinician(cid);
+      if (!clin?.email) return;
+      const base = (process.env.APP_URL || "").replace(/\/$/, "");
+      await sendBrandedEmail(clin.email, opts.bounced ? "A client's email bounced" : "A client email couldn't be sent", {
+        heading: opts.bounced ? "An email to your client bounced" : "An email to your client couldn't be sent",
+        greetingName: (clin.name || "").replace(/^Dr\.?\s+/i, "").split(" ")[0] || undefined,
+        intro: `We tried to send ${firstName} ${label === "email" ? "an email" : `their ${label}`}, but it ${opts.bounced ? "bounced" : "could not be sent"}: ${opts.reason}. Their address may be wrong. Please check it and resend.`,
+        rows: [{ label: "Client", value: firstName }, { label: "What", value: label }],
+        buttons: base ? [{ label: "Open the client", url: `${base}${href}` }] : undefined,
+        outro: "Once you correct the address and a message sends, this clears automatically.",
+        footerNote: "This message is confidential and intended only for the named recipient.",
+      }).catch(() => {});
+    }));
   } catch { /* non-fatal */ }
 }
 

@@ -86,3 +86,15 @@ export async function withIntakeFlags(appts: Appointment[]): Promise<Appointment
   }
   return appts;
 }
+
+/** Attach the derived `emailBounced` flag: the client's email address has bounced
+ *  or been marked spam, so a confirmation/reminder didn't reach them. Loads the
+ *  open-bounce set once; skips entirely when nothing has bounced. Mutates in place. */
+export async function withBounceFlags(appts: Appointment[]): Promise<Appointment[]> {
+  const { listOpenBounces } = await import("./emailBounces");
+  const bounced = await listOpenBounces().catch(() => new Map());
+  if (!bounced.size) { for (const a of appts) a.emailBounced = false; return appts; }
+  const norm = (s?: string) => (s || "").trim().toLowerCase();
+  for (const a of appts) a.emailBounced = !!a.clientEmail && bounced.has(norm(a.clientEmail));
+  return appts;
+}

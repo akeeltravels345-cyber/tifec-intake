@@ -4,7 +4,7 @@ import { inScheduleBeta, isSystemAdmin, isBookableClinician } from "@/lib/clinic
 import { getBillingUser } from "@/lib/billingRole";
 import { CLINICIANS } from "@/lib/clinicians";
 import { listAppointmentTypes, listAppointments, getAvailability } from "@/lib/scheduling";
-import { withBillingFlags, withIntakeFlags } from "@/lib/schedulingBridge";
+import { withBillingFlags, withIntakeFlags, withBounceFlags } from "@/lib/schedulingBridge";
 import { FORM_TEMPLATES } from "@/lib/forms";
 import { runsPeers } from "@/lib/peers";
 import { listInsurers } from "@/lib/billing";
@@ -50,6 +50,7 @@ export default async function SchedulePage() {
   // Attach billed/collected + intake-missing badges for the week's appointments.
   await withBillingFlags(appts);
   await withIntakeFlags(appts);
+  await withBounceFlags(appts);
   // Absolute origin so the Share button hands out a full, shareable booking URL.
   const origin = process.env.APP_URL?.replace(/\/$/, "") || `${h.get("x-forwarded-proto") || "https"}://${h.get("host")}`;
   // Waitlist + insights are for the owner / system admin. Services and booking

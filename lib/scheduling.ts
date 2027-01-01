@@ -416,6 +416,9 @@ export interface Appointment {
   // intake is still pending — established/pre-existing patients (physical intake
   // on file) are never flagged, even if a stray record says pending.
   intakeMissing?: boolean;
+  // Derived (not stored): the client's email address has bounced / been marked
+  // spam, so their confirmation/reminder didn't land. Attached by withBounceFlags().
+  emailBounced?: boolean;
   videoEventId: string | null;   // provider cancellation key (Google Calendar event id)
   intakeReminderAt: string | null; // when the intake reminder email was sent (dedupe)
   coupleId: string | null;       // ties a couple's two intake submissions together (couples services)

@@ -71,13 +71,17 @@ const BADGE_ICONS: Record<string, React.ReactNode> = {
   logged: <polyline points="20 6 9 17 4 12" />,                                                              // logged / seen (plain tick)
   billed: <><line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" /></>,            // billed / submitted (paper plane)
   collected: <><line x1="12" y1="1.5" x2="12" y2="22.5" /><path d="M17 5.5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" /></>, // collected (dollar)
+  bounce: <><path d="M22 13V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v12c0 1.1.9 2 2 2h8" /><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" /><path d="m17 17 4 4" /><path d="m21 17-4 4" /></>, // email bounced (mail with an x)
 };
 function ApptBadges({ a }: { a: Appointment }) {
   // Custom hover tooltip (instant), portalled to <body> so the small card's
   // overflow can't clip it and the native ~1s title delay is avoided.
   const [tip, setTip] = useState<{ text: string; x: number; y: number } | null>(null);
   const items: { key: string; title: string; color: string }[] = [];
-  if (a.intakeMissing) items.push({ key: "intake", title: "Intake missing — forms not completed", color: "#b45309" });
+  // Attention slot: a bounced email supersedes intake-missing — it's the more urgent
+  // red signal and often the very reason the intake/confirmation never arrived.
+  if (a.emailBounced) items.push({ key: "bounce", title: "Email bounced — the address may be wrong, please update it", color: "#dc2626" });
+  else if (a.intakeMissing) items.push({ key: "intake", title: "Intake missing — forms not completed", color: "#b45309" });
   // Billing is progressive (logged -> billed -> collected): show ONLY the furthest
   // stage reached so the card stays uncluttered. Collected supersedes billed, which
   // supersedes logged — a later stage already implies the earlier ones are done.
@@ -801,7 +805,7 @@ export default function CalendarView({ clinicians, types, insurers, availabiliti
                         ) : (
                           <>
                             <ApptBadges a={a} />
-                            <div className="cal-appt-n" style={(a.intakeMissing || a.billingSessionId || a.billed || a.collected) ? { paddingRight: 44 } : undefined}><b>{a.clientName || "Appointment"}</b></div>
+                            <div className="cal-appt-n" style={(a.intakeMissing || a.emailBounced || a.billingSessionId || a.billed || a.collected) ? { paddingRight: 44 } : undefined}><b>{a.clientName || "Appointment"}</b></div>
                             <div className="cal-appt-type">{cleanTypeName(t?.name) || service || "Appointment"}</div>
                             <div className="cal-appt-sub">{CAL_MODE_LABEL[a.mode]}</div>
                             <div className="cal-appt-m">{a.seriesId ? "↻ " : ""}{timeRange}{who === "all" ? ` · ${clinName(a.clinicianId).split(" ").slice(-1)}` : ""}</div>

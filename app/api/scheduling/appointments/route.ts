@@ -9,7 +9,7 @@ import {
 } from "@/lib/scheduling";
 import { externalBusyIntervals } from "@/lib/externalBusy";
 import { notifyClientReschedule, offerFreedSlotToWaitlist, notifyClientRebook } from "@/lib/schedulingEmails";
-import { maybeBridgeSeen, withBillingFlags, withIntakeFlags } from "@/lib/schedulingBridge";
+import { maybeBridgeSeen, withBillingFlags, withIntakeFlags, withBounceFlags } from "@/lib/schedulingBridge";
 import { createVideoLink, cancelVideoLink, hasGoogleConnection, upsertGoogleEvent, deleteGoogleEvent } from "@/lib/videoConnections";
 import { sendBookingConfirmation, sendIntakeInvite } from "@/lib/bookingCore";
 import { assessClientIntake, intakeLinkPath, formShortLabel } from "@/lib/intakeRouting";
@@ -146,7 +146,7 @@ export async function GET(req: Request) {
   const clinicianId = p.get("clinicianId") || undefined;
   const from = p.get("from") || undefined;
   const to = p.get("to") || undefined;
-  const appointments = await withIntakeFlags(await withBillingFlags(await listAppointments({ from, to, clinicianId })));
+  const appointments = await withBounceFlags(await withIntakeFlags(await withBillingFlags(await listAppointments({ from, to, clinicianId }))));
 
   // External busy blocks (their connected Google + iCal feeds) for the clinician(s)
   // in view, so a clinician sees when they're busy elsewhere. Best-effort.
